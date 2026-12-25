@@ -16,6 +16,8 @@ const SRC = { osm: 'OpenStreetMap', tfnsw: 'Transport for NSW boat ramp (© TfNS
 let mine = {}, water = {};
 try { mine = (JSON.parse(localStorage.getItem(KEY) || '{}').spots) || {}; } catch (e) {}
 try { water = JSON.parse(localStorage.getItem(WKEY) || '{}'); } catch (e) {}
+// Saving is explicit now. Spots that used to count as saved (notes, pin, group, checked or paddled) keep their place.
+for (const r of Object.values(mine)) if (!('saved' in r)) r.saved = r.src === 'mine' || !!(r.pinned || r.group || (r.notes || '').trim() || r.status === 'checked' || r.status === 'paddled');
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, spots: mine })); } catch (e) {} window.dispatchEvent(new Event('kayak-data-changed')); };
 const saveWater = () => { try { localStorage.setItem(WKEY, JSON.stringify(water)); } catch (e) {} };
 
@@ -32,7 +34,7 @@ const all = () => {
   return out;
 };
 const statusOf = s => (mine[s.id] && mine[s.id].status) || 'candidate';
-const record = s => mine[s.id] || (mine[s.id] = { id: s.id, src: s.src, name: s.name, kind: s.kind, info: s.info || [], lat: s.lat, lon: s.lon, status: 'candidate', tide: s.tide || 'any', notes: '' });
+const record = s => mine[s.id] || (mine[s.id] = { id: s.id, src: s.src, name: s.name, kind: s.kind, info: s.info || [], lat: s.lat, lon: s.lon, status: 'candidate', tide: s.tide || 'any', notes: '', saved: false });
 
 function draw() {
   if (!layer) return;
@@ -197,17 +199,19 @@ function openCard(id) {
     + '<label class="field" style="margin-top:8px"><span>Tide needed to launch</span><select id="lsTide">' + TIDE.map(([k, v]) => '<option value="' + k + '"' + ((rec.tide || s.tide || 'any') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>'
     + '<div class="msg" id="lsWin" style="margin:-4px 0 12px"></div>' : '<div style="height:10px"></div>')
     + '<label class="field"><span>Notes</span><textarea id="lsNotes" maxlength="4000" placeholder="' + (mk === 'hazard' ? 'What it is, and when it matters (low tide, swell)…' : mk === 'stop' ? 'What is here: beach, toilets, café, shade…' : 'Parking, the carry to the water, mud at low tide…') + '" style="min-height:80px">' + esc(rec.notes || '') + '</textarea></label>'
-    + '<div class="row"><button class="btn" id="lsFc">Forecast here</button><a class="btn alt" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;destination=' + (+s.lat).toFixed(6) + ',' + (+s.lon).toFixed(6) + '">Directions</a><button class="btn alt" id="lsRoute">Route from here</button>'
+    + '<div class="row">' + (s.src !== 'mine' ? '<button class="btn alt" id="lsSave" aria-pressed="' + !!rec.saved + '">' + (rec.saved ? '★ Saved' : '☆ Save') + '</button>' : '') + '<button class="btn" id="lsFc">Forecast here</button><a class="btn alt" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;destination=' + (+s.lat).toFixed(6) + ',' + (+s.lon).toFixed(6) + '">Directions</a><button class="btn alt" id="lsRoute">Route from here</button>'
     + (s.src === 'mine' ? '<button class="btn alt" id="lsDel" style="color:var(--bad)">Delete</button>' : '') + '</div>';
   card.hidden = false; api.fabs.hidden = true;
   $('lsX').onclick = closeCard;
+  const markSaved = on => { const b = $('lsSave'); if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '★ Saved' : '☆ Save'; } };
+  if ($('lsSave')) $('lsSave').onclick = () => { const r = record(s), on = !r.saved; r.saved = on; if (!on) r.pinned = false; r.updated = Date.now(); save(); markSaved(on); };
   if ($('lsMark')) $('lsMark').onchange = e => { record(s).mark = e.target.value; record(s).updated = Date.now(); save(); draw(); openCard(id); };
   if ($('lsStatus')) $('lsStatus').querySelectorAll('button').forEach(b => b.onclick = () => {
-    record(s).status = b.dataset.s; record(s).updated = Date.now(); if (b.dataset.s === 'paddled') record(s).paddledAt = Date.now(); save(); draw();
+    record(s).status = b.dataset.s; record(s).updated = Date.now(); if (b.dataset.s === 'paddled') { record(s).paddledAt = Date.now(); record(s).saved = true; markSaved(true); } save(); draw();
     $('lsStatus').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   });
   if ($('lsTide')) $('lsTide').onchange = e => { record(s).tide = e.target.value; record(s).updated = Date.now(); save(); showWindows(s, e.target.value); };
-  $('lsNotes').oninput = e => { record(s).notes = e.target.value; record(s).updated = Date.now(); save(); };
+  $('lsNotes').oninput = e => { const r = record(s); r.notes = e.target.value; r.updated = Date.now(); if (r.notes.trim() && !r.saved) { r.saved = true; markSaved(true); } save(); };
   if ($('lsName')) $('lsName').onchange = e => { record(s).name = e.target.value.trim() || 'My spot'; save(); draw(); };
   $('lsFc').onclick = () => api.forecastAt(s.lat, s.lon, (mine[id] && mine[id].name) || s.name, (mine[id] && mine[id].tide) || s.tide || 'any');
   if (isL) showWindows(s, rec.tide || s.tide || 'any');
@@ -228,7 +232,7 @@ function closeCard() {
 const newId = () => 'mine:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function add(ll) {
   const id = newId();
-  mine[id] = { id, src: 'mine', name: 'My spot', mark: 'launch', kind: '', info: [], lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), status: 'checked', tide: 'any', notes: '', updated: Date.now() };
+  mine[id] = { id, src: 'mine', name: 'My spot', mark: 'launch', saved: true, kind: '', info: [], lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), status: 'checked', tide: 'any', notes: '', updated: Date.now() };
   save(); draw(); openCard(id);
   setTimeout(() => { const n = $('lsName'); if (n) { n.focus(); n.select(); } }, 50);
 }
@@ -236,7 +240,7 @@ function add(ll) {
 function fromTrack(name, start) {
   let best = null, d = 151;
   for (const s of Object.values(all())) { const x = L.latLng(s.lat, s.lon).distanceTo(start); if (x < d) { d = x; best = s; } }
-  if (best) { const r = record(best); r.status = 'paddled'; r.updated = r.paddledAt = Date.now(); save(); draw(); return best.name; }
+  if (best) { const r = record(best); r.status = 'paddled'; r.saved = true; r.updated = r.paddledAt = Date.now(); save(); draw(); return best.name; }
   const id = newId();
   mine[id] = { id, src: 'mine', name: 'Launch for ' + (name || 'a trip'), kind: '', info: [], lat: +start[0].toFixed(6), lon: +start[1].toFixed(6), status: 'paddled', mark: 'launch', tide: 'any', notes: '', updated: Date.now(), paddledAt: Date.now() };
   save(); draw(); return mine[id].name;
@@ -259,11 +263,12 @@ window.launches = {
   start() { fetchArea(); },
   add, fromTrack, closeCard,
   // For the Saved tab: your own markers, and any other spot you've given a verdict, notes, a group or a pin.
-  saved: () => Object.values(mine).filter(r => r.src === 'mine' || r.pinned || r.group || (r.notes || '').trim() || (r.status && r.status !== 'candidate'))
+  saved: () => Object.values(mine).filter(r => r.src === 'mine' || r.saved)
     .map(r => ({ id: r.id, type: 'spot', src: r.src, srcName: SRC[r.src] || '', mark: r.src === 'mine' ? r.mark || 'launch' : 'launch', name: r.name, notes: r.notes || '', group: r.group || '', pinned: !!r.pinned,
       updated: r.updated || 0, status: r.status || 'candidate', statusName: (STATUS.find(x => x[0] === (r.status || 'candidate')) || [])[1], tide: r.tide || 'any', paddledAt: r.paddledAt || 0, lat: r.lat, lon: r.lon, water: water[r.id] || null })),
-  update(id, patch) { const r = mine[id]; if (!r) return; Object.assign(r, patch, { updated: Date.now() }); if (patch.status === 'paddled') r.paddledAt = Date.now(); save(); draw(); },
-  remove(id) { if (openId === id) closeCard(); delete mine[id]; save(); draw(); },
+  update(id, patch) { const r = mine[id]; if (!r) return; Object.assign(r, patch, { updated: Date.now() }); if (patch.status === 'paddled') { r.paddledAt = Date.now(); r.saved = true; } if (patch.pinned || patch.group || (patch.notes || '').trim()) r.saved = true; save(); draw(); },
+  // Your own markers are deleted; other spots just leave the Saved list and keep your verdict and notes on the map.
+  remove(id) { if (openId === id) closeCard(); const r = mine[id]; if (!r) return; if (r.src === 'mine') delete mine[id]; else { r.saved = false; r.pinned = false; r.updated = Date.now(); } save(); draw(); },
   open: id => openCard(id),
   STATUS, MARKS,
   changedSince: at => Object.values(mine).filter(r => (r.updated || 0) > at).length,

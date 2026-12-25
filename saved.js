@@ -85,7 +85,7 @@ function openItem(type, id) {
   $('iFc').onclick = () => { $('itemDlg').close(); if (type === 'route') window.kroutes.forecast(id); else window.kmap.forecastAt(it.lat, it.lon, it.name, it.tide); };
   if ($('iGpx')) $('iGpx').onclick = () => window.kroutes.gpx(id);
   $('iDel').onclick = () => {
-    const msg = type === 'route' || own ? 'Delete "' + it.name + '"? This can\u2019t be undone unless you have a backup.' : 'Remove "' + it.name + '" from saved? Your verdict and notes for it will be cleared.';
+    const msg = type === 'route' || own ? 'Delete "' + it.name + '"? This can\u2019t be undone unless you have a backup.' : 'Remove "' + it.name + '" from saved? It stays on the map with your verdict and notes.';
     if (confirm(msg)) { store(it).remove(id); $('itemDlg').close(); }
   };
   if (!$('itemDlg').open) $('itemDlg').showModal();

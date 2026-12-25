@@ -72,7 +72,7 @@ function onTap(e) {
   if (selectedId) { select(null); return; }
   // A tap on open map: offer the forecast for that spot, or a route starting there.
   const ll = e.latlng;
-  const pop = L.popup({ closeButton: true }).setLatLng(ll).setContent('<div class="pop"><button class="btn" data-act="here">Forecast here</button><button class="btn alt" data-act="start">Start a route here</button>' + (window.launches ? '<button class="btn alt" data-act="spot">Add launch spot</button>' : '') + '</div>').openOn(map);
+  const pop = L.popup({ closeButton: true }).setLatLng(ll).setContent('<div class="pop"><button class="btn" data-act="here">Forecast here</button><button class="btn alt" data-act="start">Start a route here</button>' + (window.launches ? '<button class="btn alt" data-act="spot">☆ Save this spot</button>' : '') + '</div>').openOn(map);
   const el = pop.getElement();
   el.querySelector('[data-act=here]').onclick = () => { map.closePopup(); forecastAt(ll.lat, ll.lng, 'Spot on map, ' + ll.lat.toFixed(3) + ' ' + ll.lng.toFixed(3)); };
   el.querySelector('[data-act=start]').onclick = () => { map.closePopup(); startDraw(null, [ll]); };
