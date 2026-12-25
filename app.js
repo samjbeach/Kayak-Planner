@@ -14,7 +14,7 @@ const nw = s => '<span style="white-space:nowrap">' + esc(s) + '</span>';
 
 // ---------- saved state ----------
 const KEY = 'kayak-conditions';
-let S = { place: SYDNEY, lim: { ...DEF }, recent: [], cache: null, day: 0, all: false, span: 3 };
+let S = { place: SYDNEY, lim: { ...DEF }, recent: [], cache: null, day: 0, all: false, span: 3, param: 'all' };
 try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) S = { ...S, ...s, lim: { ...DEF, ...(s.lim || {}) }, day: 0, all: false }; } catch (e) {}
 const save = () => { try { const { day, all, ...keep } = S; localStorage.setItem(KEY, JSON.stringify(keep)); } catch (e) {} };
 const placeKey = p => p.lat.toFixed(3) + ',' + p.lon.toFixed(3);
@@ -202,10 +202,11 @@ function renderDetail() {
   }).join('');
 
   $('detail').innerHTML = '<h2>' + esc(dayLong(M, d)) + '</h2><p class="sub">' + esc(sub) + '</p>'
-    + '<div class="chart"><div class="key"><span style="color:var(--temp)">Air ' + range(d.idx.map(i => D.temp[i]), '°') + '</span><span style="color:var(--wind)">Wind ' + range(d.idx.map(i => D.wind[i]), ' km/h') + '</span><span style="color:var(--tide)">Tide' + (d.lo != null ? ' ' + m1(d.lo).replace(' m', '') + ' to ' + m1(d.hi) : ' –') + '</span><span style="color:var(--soft)">Bars: rain chance</span></div><svg id="chart" role="img" aria-label="Hourly chart of air temperature, wind, tide and rain chance, with good hours shaded green and fair hours orange"></svg></div>'
+    + chartBox(d)
     + '<div class="facts">' + facts.map(([k, v, p, wide]) => '<div class="fact' + (wide ? ' wide' : '') + '"><b>' + esc(k) + '</b><span>' + esc(v) + '</span>' + (p ? '<p>' + esc(p) + '</p>' : '') + '</div>').join('') + '</div>'
     + '<div class="hours"><div class="hhead"><h2>Hour by hour</h2><button class="toggle" id="allBtn">' + (S.all ? 'Paddling hours only' : 'All 24 hours') + '</button></div>' + rows + '</div>';
   $('allBtn').onclick = () => { S.all = !S.all; renderDetail(); };
+  $('chips').querySelectorAll('button').forEach(b => b.onclick = () => { S.param = b.dataset.p; save(); $('dkey').innerHTML = keyFor(M.days[S.day]); markChips(); drawChart(); });
   drawChart();
 }
 
@@ -231,7 +232,94 @@ function chartInto(svg, idx, multi, hourLabels) {
   svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
   svg.innerHTML = out;
 }
-function drawChart() { if (M && M.days[S.day]) chartInto($('chart'), M.days[S.day].idx, false, true); }
+function drawChart() {
+  if (!M || !M.days[S.day]) return;
+  const d = M.days[S.day], p = paramOk(d, S.param) ? S.param : 'all';
+  if (p === 'all') chartInto($('chart'), d.idx, false, true); else chartOne($('chart'), d, p);
+}
+
+// ---------- day chart: all lines, or one at a time with its axis and your cut-offs ----------
+const PARAMS = { temp: 'Air', wind: 'Wind', tide: 'Tide', rain: 'Rain' };
+const paramOk = (d, p) => p === 'all' || (PARAMS[p] && (p !== 'tide' || d.lo != null));
+// The cut-off lines for one parameter: [value, 'good' | 'fair', label].
+function cutsFor(d, p) {
+  const L = S.lim;
+  if (p === 'temp') return [[L.tempFairLo, 'fair', 'fair ≥' + L.tempFairLo + '°'], [L.tempLo, 'good', 'good ≥' + L.tempLo + '°'], [L.tempHi, 'good', 'good ≤' + L.tempHi + '°'], [L.tempFairHi, 'fair', 'fair ≤' + L.tempFairHi + '°']];
+  if (p === 'wind') return [[L.windMax, 'good', 'good ≤' + L.windMax], [L.windFair, 'fair', 'fair ≤' + L.windFair]];
+  if (p === 'rain') return [[L.rainMax, 'good', 'good ≤' + L.rainMax + '%'], [L.rainFair, 'fair', 'fair ≤' + L.rainFair + '%']];
+  if (p === 'tide' && d.lo != null && d.hi > d.lo) { const r = d.hi - d.lo, g = d.lo + L.lowShare / 100 * r, f = d.lo + L.lowFair / 100 * r; return [[g, 'good', 'good above ' + m1(g)], [f, 'fair', 'fair above ' + m1(f)]]; }
+  return [];
+}
+function keyFor(d) {
+  const D = M.D, p = paramOk(d, S.param) ? S.param : 'all', L = S.lim;
+  if (p === 'all') return '<span style="color:var(--temp)">Air ' + range(d.idx.map(i => D.temp[i]), '°') + '</span><span style="color:var(--wind)">Wind ' + range(d.idx.map(i => D.wind[i]), ' km/h') + '</span><span style="color:var(--tide)">Tide' + (d.lo != null ? ' ' + m1(d.lo).replace(' m', '') + ' to ' + m1(d.hi) : ' –') + '</span><span style="color:var(--soft)">Bars: rain chance</span>';
+  const txt = p === 'temp' ? 'Air ' + range(d.idx.map(i => D.temp[i]), '°') + ' · good ' + L.tempLo + '–' + L.tempHi + '°, fair ' + L.tempFairLo + '–' + L.tempFairHi + '°'
+    : p === 'wind' ? 'Wind ' + range(d.idx.map(i => D.wind[i]), ' km/h') + ' · good ≤' + L.windMax + ', fair ≤' + L.windFair
+    : p === 'rain' ? rainWords(maxOf(d.idx.map(M.rainAt)), true) + ' · good ≤' + L.rainMax + '%, fair ≤' + L.rainFair + '%'
+    : 'Tide ' + m1(d.lo).replace(' m', '') + ' to ' + m1(d.hi) + " · good when not in the lowest " + L.lowShare + "% of the day's range";
+  return '<span style="color:var(--' + (p === 'temp' ? 'temp' : p === 'wind' ? 'wind' : p === 'tide' ? 'tide' : 'ink') + ')">' + esc(txt) + '</span>';
+}
+function markChips() {
+  const d = M.days[S.day], p = paramOk(d, S.param) ? S.param : 'all';
+  $('chips').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.p === p)); b.disabled = !paramOk(d, b.dataset.p); });
+}
+function chartBox(d) {
+  setTimeout(markChips, 0);
+  return '<div class="chart"><div class="chips" id="chips" role="group" aria-label="Show on the chart">'
+    + [['all', 'All'], ...Object.entries(PARAMS)].map(([k, v]) => '<button data-p="' + k + '" aria-pressed="false">' + v + '</button>').join('')
+    + '</div><div class="key" id="dkey">' + keyFor(d) + '</div><svg id="chart" role="img" aria-label="Hourly chart for the day, with good hours shaded green and fair hours orange"></svg></div>';
+}
+
+// One parameter on its own scale: y axis on the left, your cut-offs as dashed lines labelled on the right.
+function chartOne(svg, d, p) {
+  if (!svg) return;
+  const D = M.D, idx = d.idx, n = idx.length, W = svg.clientWidth || 340, H = 210, top = 10, bottom = 22, ph = H - top - bottom, cell = W / n, X = k => (k + 0.5) / n * W;
+  const val = p === 'rain' ? M.rainAt : i => D[p][i];
+  const vals = idx.map(val), have = vals.filter(v => v != null), cuts = cutsFor(d, p);
+  let a, b;
+  if (p === 'rain') { a = 0; b = 100; }
+  else {
+    const all = have.concat(cuts.map(c => c[0]));
+    a = Math.min(...all); b = Math.max(...all);
+    if (p === 'wind') a = 0;
+    const least = p === 'tide' ? 0.4 : 4; if (b - a < least) { const c = (a + b) / 2; a = c - least / 2; b = c + least / 2; }
+  }
+  const raw = (b - a) / 4, pw = 10 ** Math.floor(Math.log10(raw)), f = raw / pw, step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pw;
+  if (p !== 'rain') { a = Math.floor(a / step + 1e-9) * step; b = Math.ceil(b / step - 1e-9) * step; }
+  const Y = v => top + ph - (v - a) / (b - a) * ph;
+  const unit = p === 'temp' ? '°' : p === 'rain' ? '%' : p === 'tide' ? ' m' : '';
+  const color = p === 'temp' ? 'var(--temp)' : p === 'wind' ? 'var(--wind)' : p === 'tide' ? 'var(--tide)' : '#fff';
+  const halo = ' stroke="#014867" stroke-width="3" paint-order="stroke"';
+  let out = '';
+  // The good and fair hours, as in the all-lines view.
+  idx.forEach((i, k) => { const lv = M.g[i].lv; if (lv > 0) { const c = lv === 2 ? '153,235,170' : '255,155,66'; out += '<rect x="' + (k * cell).toFixed(2) + '" y="' + top + '" width="' + (cell + 0.3).toFixed(2) + '" height="' + ph + '" fill="rgba(' + c + ',' + (lv === 2 ? 0.2 : 0.25) + ')"/><rect x="' + (k * cell).toFixed(2) + '" y="' + top + '" width="' + (cell + 0.3).toFixed(2) + '" height="4" fill="rgb(' + c + ')"/>'; } });
+  // Grid and y axis.
+  const ticks = []; for (let v = a; v <= b + step / 1000; v += step) ticks.push(+v.toFixed(6));
+  ticks.forEach(v => { out += '<line x1="0" x2="' + W + '" y1="' + Y(v).toFixed(1) + '" y2="' + Y(v).toFixed(1) + '" stroke="rgba(255,255,255,.12)"/>'; });
+  // The series.
+  if (p === 'rain') idx.forEach((i, k) => { const r = val(i); if (r > 0) out += '<rect x="' + (k * cell + cell * 0.18).toFixed(1) + '" y="' + Y(r).toFixed(1) + '" width="' + (cell * 0.64).toFixed(1) + '" height="' + (Y(0) - Y(r)).toFixed(1) + '" fill="rgba(255,255,255,.75)"/>'; });
+  else {
+    let path = '', pen = false; idx.forEach((i, k) => { const v = val(i); if (v == null) { pen = false; return; } path += (pen ? 'L' : 'M') + X(k).toFixed(1) + ' ' + Y(v).toFixed(1) + ' '; pen = true; });
+    if (p === 'tide' && path) out += '<path d="' + path + 'L' + X(n - 1).toFixed(1) + ' ' + (top + ph) + ' L' + X(0).toFixed(1) + ' ' + (top + ph) + ' Z" fill="rgba(165,221,254,.2)"/>';
+    out += '<path d="' + path + '" fill="none" stroke="' + color + '" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
+  }
+  // Cut-offs, labelled at the right; labels that would overlap are nudged apart.
+  let lastY = -99;
+  cuts.slice().sort((x, y) => y[0] - x[0]).forEach(([v, kind, label]) => {
+    if (v < a || v > b) return;
+    const y = Y(v), c = kind === 'good' ? 'var(--good)' : 'var(--fair)';
+    out += '<line x1="0" x2="' + W + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="' + c + '" stroke-width="1.5" stroke-dasharray="5 4"/>';
+    let ly = y - 4; if (ly - lastY < 13) ly = lastY + 13; lastY = ly;
+    out += '<text x="' + (W - 4) + '" y="' + ly.toFixed(1) + '" fill="' + c + '" font-size="11" font-weight="600" text-anchor="end"' + halo + '>' + esc(label) + '</text>';
+  });
+  // Axis labels on the left, over everything so they stay readable.
+  ticks.forEach((v, k) => { if (k === 0 && p !== 'rain') return; const t = (step < 1 ? v.toFixed(step < 0.1 ? 2 : 1) : Math.round(v)) + (k === ticks.length - 1 ? unit + (p === 'wind' ? ' km/h' : '') : ''); out += '<text x="4" y="' + (k === ticks.length - 1 ? Y(v) + 13 : Y(v) - 3).toFixed(1) + '" fill="var(--soft)" font-size="11"' + halo + '>' + esc(String(t).replace('-0.0', '0.0')) + '</text>'; });
+  const k0 = idx.indexOf(M.now);
+  if (k0 >= 0) { const x = X(k0) - cell / 2 + ((Date.now() / 1000 - D.t[M.now]) / 3600) * cell; out += '<line x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + top + '" y2="' + (top + ph) + '" stroke="#fff" stroke-width="1.5" stroke-dasharray="3 3"/>'; }
+  idx.forEach((i, k) => { const h = M.hours[i].h; if (h % 3 === 0 && k > 0 && k < n - 1) out += '<text x="' + (k * cell).toFixed(1) + '" y="' + (H - 6) + '" fill="var(--muted)" font-size="11" text-anchor="middle">' + esc(hourTxt(M, D.t[i])) + '</text>'; });
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.innerHTML = out;
+}
 
 // ---------- overview: 1 to 5 days at a glance ----------
 const spanDays = () => M.days.slice(0, Math.max(1, Math.min(7, Math.round(S.span) || 3, M.days.length)));
