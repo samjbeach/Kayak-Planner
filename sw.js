@@ -1,7 +1,9 @@
 // Keeps the app itself available offline. Forecasts are not cached here:
 // the app saves the last one it fetched and shows it when there is no signal.
-const CACHE = 'kayak-v6';
-const SHELL = ['./', 'index.html', 'app.js?v=6', 'map.js?v=6', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+// The beta copy at /beta/ keeps its own cache, so neither copy clears the other's.
+const PREFIX = self.registration.scope.includes('/beta/') ? 'kayak-beta-' : 'kayak-v';
+const CACHE = PREFIX + '8';
+const SHELL = ['./', 'index.html', 'app.js?v=8', 'map.js?v=8', 'launches.js?v=8', 'data/boat-ramps.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png'];
 
 self.addEventListener('install', e => {
@@ -10,7 +12,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 

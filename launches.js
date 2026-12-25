@@ -1,0 +1,212 @@
+// Kayak Planner — launch spots (beta).
+// Candidates come from OpenStreetMap (slipways and paddle put-ins) and, when present, data/boat-ramps.json (Transport for NSW).
+// Your own spots and your verdicts (checked / paddled / not for me, tide needed, notes) are the source of truth and stay on this phone.
+// To switch the whole feature off, remove the launches.js <script> tag from index.html.
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const KEY = 'kayak-launches', WKEY = 'kayak-water';
+const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const STATUS = [['candidate', 'To check'], ['checked', 'Checked'], ['paddled', 'Paddled'], ['no', 'Not for me']];
+const TIDE = [['any', 'Any tide'], ['mid', 'Mid tide or higher'], ['high', 'High tide only']];
+const SRC = { osm: 'OpenStreetMap', tfnsw: 'Transport for NSW boat ramp', mine: 'Your spot' };
+
+let mine = {}, water = {};
+try { mine = (JSON.parse(localStorage.getItem(KEY) || '{}').spots) || {}; } catch (e) {}
+try { water = JSON.parse(localStorage.getItem(WKEY) || '{}'); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, spots: mine })); } catch (e) {} };
+const saveWater = () => { try { localStorage.setItem(WKEY, JSON.stringify(water)); } catch (e) {} };
+
+let map, api, layer, note, osm = {}, ramps = {}, openId = null;
+const asked = new Set();
+
+// ---------- the spots ----------
+const all = () => {
+  const out = { ...ramps };
+  // Skip OpenStreetMap slipways that duplicate an official ramp.
+  const rl = Object.values(ramps);
+  for (const s of Object.values(osm)) if (!rl.some(r => L.latLng(r.lat, r.lon).distanceTo([s.lat, s.lon]) < 60)) out[s.id] = s;
+  for (const r of Object.values(mine)) out[r.id] = { ...(out[r.id] || {}), ...r };
+  return out;
+};
+const statusOf = s => (mine[s.id] && mine[s.id].status) || 'candidate';
+const record = s => mine[s.id] || (mine[s.id] = { id: s.id, src: s.src, name: s.name, kind: s.kind, info: s.info || [], lat: s.lat, lon: s.lon, status: 'candidate', tide: s.tide || 'any', notes: '' });
+
+function draw() {
+  if (!layer) return;
+  layer.clearLayers();
+  for (const s of Object.values(all())) {
+    const st = statusOf(s);
+    const style = st === 'no' ? { radius: 4, color: '#6b8794', weight: 1, fillColor: '#6b8794', fillOpacity: 0.7 }
+      : { radius: s.paddle ? 9 : 8, weight: s.paddle ? 4 : 3, color: st === 'candidate' ? (s.paddle ? '#99EBAA' : s.src === 'tfnsw' ? '#A5DDFE' : '#C8DBE3') : '#003A54',
+          fillColor: st === 'paddled' ? '#99EBAA' : st === 'checked' ? '#FED48C' : '#003A54', fillOpacity: 1, opacity: s.private ? 0.5 : 1 };
+    L.circleMarker([s.lat, s.lon], { ...style, bubblingMouseEvents: false })
+      .on('click', e => { L.DomEvent.stop(e); if (api.isDrawing()) api.tap(e); else openCard(s.id); })
+      .addTo(layer);
+  }
+}
+
+// ---------- OpenStreetMap candidates, fetched for the area in view ----------
+const cell = 0.1;
+async function fetchArea() {
+  if (!map.hasLayer(layer)) return;
+  const z = map.getZoom();
+  note.update(z < 11 ? 'Zoom in to load launch spots from OpenStreetMap' : '');
+  if (z < 11) return;
+  const b = map.getBounds(), cells = [];
+  for (let la = Math.floor(b.getSouth() / cell); la <= Math.floor(b.getNorth() / cell); la++)
+    for (let lo = Math.floor(b.getWest() / cell); lo <= Math.floor(b.getEast() / cell); lo++) cells.push(la + ',' + lo);
+  const need = cells.filter(c => !asked.has(c));
+  if (!need.length || need.length > 30) return;
+  need.forEach(c => asked.add(c));
+  const nums = need.map(c => c.split(',').map(Number));
+  const s = Math.min(...nums.map(n => n[0])) * cell, n = (Math.max(...nums.map(n => n[0])) + 1) * cell;
+  const w = Math.min(...nums.map(n => n[1])) * cell, e = (Math.max(...nums.map(n => n[1])) + 1) * cell;
+  const bb = [s, w, n, e].map(v => v.toFixed(4)).join(',');
+  const q = '[out:json][timeout:25];(nwr["leisure"="slipway"](' + bb + ');nwr["canoe"~"put_in"](' + bb + ');nwr["waterway"="access_point"](' + bb + '););out center tags;';
+  try {
+    const r = await fetch(OVERPASS, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    for (const el of data.elements || []) {
+      const lat = el.lat ?? (el.center && el.center.lat), lon = el.lon ?? (el.center && el.center.lon), t = el.tags || {};
+      if (lat == null || lon == null) continue;
+      const kind = /put_in/.test(t.canoe || '') ? 'Paddle put-in' : t.waterway === 'access_point' ? 'Water access point' : 'Slipway';
+      const info = [];
+      if (t.access === 'private' || t.access === 'no') info.push('Marked private in OpenStreetMap');
+      if (t.surface) info.push('Surface: ' + t.surface);
+      if (t.fee === 'yes') info.push('Fee may apply');
+      if (t.description) info.push(t.description.slice(0, 200));
+      osm['osm:' + el.type + '/' + el.id] = { id: 'osm:' + el.type + '/' + el.id, src: 'osm', name: t.name || kind, kind, info, lat, lon, private: info[0] && info[0].startsWith('Marked private') };
+    }
+    note.update('');
+    draw();
+  } catch (err) {
+    need.forEach(c => asked.delete(c));   // try again next time the map moves
+    note.update("Couldn't load OpenStreetMap spots. Move the map to retry.");
+  }
+}
+
+// ---------- official ramps, if the data file is present ----------
+async function loadRamps() {
+  try {
+    const r = await fetch('data/boat-ramps.json');
+    if (!r.ok) return;
+    for (const x of await r.json()) {
+      const paddle = /passive/i.test(x.access || '');
+      ramps['tfnsw:' + x.id] = { id: 'tfnsw:' + x.id, src: 'tfnsw', name: x.name, kind: paddle ? 'Paddle craft only' : 'Boat ramp', lat: x.lat, lon: x.lon, paddle,
+        waterName: x.water, waterKind: waterKindOf(x.water),
+        info: [paddle ? 'Paddle craft only: no motor boats' : x.access && 'Launch access: ' + x.access, x.condition && 'Condition: ' + x.condition, x.facilities && x.facilities.length && 'Facilities: ' + x.facilities.join(', '), x.authority && 'Managed by ' + x.authority].filter(Boolean),
+        tide: /^high tide only/i.test(x.access || '') ? 'high' : /mid to high/i.test(x.access || '') ? 'mid' : 'any' };
+    }
+    draw();
+  } catch (e) {}
+}
+
+// ---------- water type around a spot ----------
+// Official ramps name their waterway, which beats guessing from map shapes.
+function waterKindOf(name) {
+  const n = String(name || '');
+  if (/ocean|botany bay|broken bay/i.test(n)) return 'open';
+  if (/harbour|pittwater/i.test(n)) return 'unclear';
+  if (/river|creek|lake|lagoon|broadwater|dam|water|inlet|canal|basin/i.test(n)) return 'sheltered';
+  return 'unclear';
+}
+async function checkWater(s) {
+  if (s.src === 'tfnsw' && s.waterName) return { kind: s.waterKind, text: s.waterName + (s.waterKind === 'open' ? ' (open water)' : s.waterKind === 'unclear' ? ' (harbour or bay: check exposure)' : '') };
+  if (water[s.id]) return water[s.id];
+  const ll = s.lat.toFixed(5) + ',' + s.lon.toFixed(5);
+  const q = '[out:json][timeout:15];(way(around:250,' + ll + ')["waterway"~"^(river|stream|canal|tidal_channel)$"];nwr(around:250,' + ll + ')["natural"="water"];nwr(around:300,' + ll + ')["natural"="beach"];way(around:250,' + ll + ')["natural"="coastline"];);out tags;';
+  const r = await fetch(OVERPASS, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const els = (await r.json()).elements || [], tags = els.map(e => e.tags || {});
+  const river = tags.find(t => /^(river|stream|canal|tidal_channel)$/.test(t.waterway || '') || /^(river|canal|stream|stream_pool)$/.test(t.water || ''));
+  const lake = tags.find(t => t.natural === 'water' && /^(lake|lagoon|reservoir|pond|oxbow|basin)$/.test(t.water || ''));
+  const beach = tags.some(t => t.natural === 'beach'), coast = tags.some(t => t.natural === 'coastline');
+  const res = river ? { kind: 'sheltered', text: 'River or creek' + (river.name ? ': ' + river.name : '') }
+    : lake ? { kind: 'sheltered', text: 'Lake or lagoon' + (lake.name ? ': ' + lake.name : '') }
+    : beach ? { kind: 'open', text: 'Beach or open shore' }
+    : coast ? { kind: 'unclear', text: 'Harbour, bay or estuary shore' }
+    : { kind: 'unclear', text: 'No water features mapped nearby' };
+  water[s.id] = res; saveWater();
+  return res;
+}
+
+// ---------- the card ----------
+function openCard(id) {
+  const s = all()[id]; if (!s) return;
+  api.closeRoute();
+  openId = id;
+  const rec = mine[id] || {}, card = api.card, st = statusOf(s);
+  card.dataset.owner = 'launch';
+  card.innerHTML = '<button class="icon x" id="lsX" aria-label="Close">✕</button>'
+    + (s.src === 'mine' ? '<input id="lsName" maxlength="80" value="' + esc(s.name) + '" aria-label="Spot name" style="font-size:18px;font-weight:700;margin:0 40px 6px 0;width:calc(100% - 40px)">' : '<h2>' + esc(s.name) + '</h2>')
+    + '<div class="stat">' + esc(SRC[s.src] + (s.kind && s.src !== 'mine' && s.kind !== 'Boat ramp' ? ' · ' + s.kind : '')) + '</div>'
+    + (s.info && s.info.length ? '<div class="msg">' + s.info.map(esc).join('<br>') + '</div>' : '')
+    + '<div class="msg" id="lsWater">Checking the water around here…</div>'
+    + '<div class="chips tight" id="lsStatus" role="group" aria-label="Your verdict" style="padding:12px 0 4px">' + STATUS.map(([k, v]) => '<button data-s="' + k + '" aria-pressed="' + (k === st) + '">' + v + '</button>').join('') + '</div>'
+    + '<label class="field" style="margin-top:8px"><span>Tide needed to launch</span><select id="lsTide">' + TIDE.map(([k, v]) => '<option value="' + k + '"' + ((rec.tide || s.tide || 'any') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>'
+    + '<label class="field"><span>Notes</span><textarea id="lsNotes" maxlength="4000" placeholder="Parking, the carry to the water, mud at low tide…" style="min-height:80px">' + esc(rec.notes || '') + '</textarea></label>'
+    + '<div class="row"><button class="btn" id="lsFc">Forecast here</button><button class="btn alt" id="lsRoute">Route from here</button>'
+    + (s.src === 'mine' ? '<button class="btn alt" id="lsDel" style="color:var(--bad)">Delete</button>' : '') + '</div>';
+  card.hidden = false; api.fabs.hidden = true;
+  $('lsX').onclick = closeCard;
+  $('lsStatus').querySelectorAll('button').forEach(b => b.onclick = () => {
+    record(s).status = b.dataset.s; record(s).updated = Date.now(); save(); draw();
+    $('lsStatus').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  });
+  $('lsTide').onchange = e => { record(s).tide = e.target.value; save(); };
+  $('lsNotes').oninput = e => { record(s).notes = e.target.value; save(); };
+  if ($('lsName')) $('lsName').onchange = e => { record(s).name = e.target.value.trim() || 'My launch spot'; save(); draw(); };
+  $('lsFc').onclick = () => api.forecastAt(s.lat, s.lon, (mine[id] && mine[id].name) || s.name);
+  $('lsRoute').onclick = () => { closeCard(); api.startDraw(L.latLng(s.lat, s.lon)); };
+  if ($('lsDel')) $('lsDel').onclick = () => { if (confirm('Delete this spot and its notes?')) { delete mine[id]; save(); closeCard(); draw(); } };
+  checkWater(s).then(w => { if (openId === id && $('lsWater')) { $('lsWater').textContent = 'Water: ' + w.text + (s.src === 'tfnsw' ? '' : ' (from map data)'); $('lsWater').style.color = w.kind === 'sheltered' ? 'var(--good)' : w.kind === 'open' ? 'var(--fair)' : ''; } })
+    .catch(() => { if (openId === id && $('lsWater')) $('lsWater').textContent = "Couldn't check the water type right now."; });
+}
+
+function closeCard() {
+  const card = api && api.card;
+  if (!card || card.hidden || card.dataset.owner !== 'launch') return false;
+  card.hidden = true; api.fabs.hidden = false; openId = null;
+  return true;
+}
+
+// ---------- adding and learning spots ----------
+const newId = () => 'mine:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function add(ll) {
+  const id = newId();
+  mine[id] = { id, src: 'mine', name: 'My launch spot', kind: '', info: [], lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), status: 'checked', tide: 'any', notes: '', updated: Date.now() };
+  save(); draw(); openCard(id);
+  setTimeout(() => { const n = $('lsName'); if (n) { n.focus(); n.select(); } }, 50);
+}
+// A real trip's start point: mark the nearest spot within 150 m as paddled, or add one.
+function fromTrack(name, start) {
+  let best = null, d = 151;
+  for (const s of Object.values(all())) { const x = L.latLng(s.lat, s.lon).distanceTo(start); if (x < d) { d = x; best = s; } }
+  if (best) { const r = record(best); r.status = 'paddled'; r.updated = Date.now(); save(); draw(); return best.name; }
+  const id = newId();
+  mine[id] = { id, src: 'mine', name: 'Launch for ' + (name || 'a trip'), kind: '', info: [], lat: +start[0].toFixed(6), lon: +start[1].toFixed(6), status: 'paddled', tide: 'any', notes: '', updated: Date.now() };
+  save(); draw(); return mine[id].name;
+}
+
+// ---------- hooks for map.js ----------
+window.launches = {
+  init(m, a) {
+    map = m; api = a; layer = L.layerGroup();
+    note = L.control({ position: 'bottomleft' });
+    note.onAdd = () => { const d = L.DomUtil.create('div'); d.style.cssText = 'background:var(--deep);color:var(--soft);font-size:13px;padding:6px 10px;border-radius:10px;margin-bottom:24px;display:none'; return d; };
+    note.update = t => { const d = note.getContainer && note.getContainer(); if (d) { d.textContent = t; d.style.display = t ? 'block' : 'none'; } };
+    note.addTo(map);
+    map.on('moveend', () => setTimeout(fetchArea, 400));
+    map.on('overlayadd', e => { if (e.layer === layer) fetchArea(); });
+    map.on('overlayremove', e => { if (e.layer === layer) { note.update(''); closeCard(); } });
+    loadRamps(); draw();
+    return layer;
+  },
+  start() { fetchArea(); },
+  add, fromTrack, closeCard,
+  export: () => ({ v: 1, spots: mine }),
+  import(data) { if (data && data.spots && typeof data.spots === 'object') { for (const [k, v] of Object.entries(data.spots)) if (v && typeof v.lat === 'number' && typeof v.lon === 'number' && typeof k === 'string') mine[k] = v; save(); draw(); } },
+};
+}
