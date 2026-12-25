@@ -144,6 +144,7 @@ input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--box);
 .fabs{position:absolute;right:12px;bottom:30px;z-index:1100;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
 .fab{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:var(--deep);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.35)}
 .fab svg{width:24px;height:24px}
+.fab.dot{position:relative}.fab.dot::after{content:'';position:absolute;top:8px;right:8px;width:10px;height:10px;border-radius:50%;background:var(--fair);box-shadow:0 0 0 2px var(--deep)}
 .fab.main{background:var(--temp);color:#1b1b1b;border:0;width:auto;padding:0 18px;display:flex;gap:8px;font-weight:700}
 .drawbar{position:absolute;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:1100;background:var(--deep);border:1px solid var(--line);border-radius:14px;padding:10px 12px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
 .drawbar .stat{font-size:20px;font-weight:700;color:var(--temp)}
@@ -296,8 +297,8 @@ textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--box);bord
 </dialog>
 
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="app.js?v=9"></script>
-<script src="launches.js?v=9"></script>
-<script src="map.js?v=9"></script>
+<script src="app.js?v=10"></script>
+<script src="launches.js?v=10"></script>
+<script src="map.js?v=10"></script>
 </body>
 </html>

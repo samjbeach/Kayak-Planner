@@ -77,7 +77,8 @@ function model(D) {
     c.push(r <= L.rainMax ? 2 : r <= L.rainFair ? 1 : 0, 'Rain chance ' + r + '% (good ≤' + L.rainMax + '%)');
     if (s != null && d.lo != null && d.hi > d.lo) {
       const share = (s - d.lo) / (d.hi - d.lo) * 100;
-      c.push(share > L.lowShare ? 2 : share > L.lowFair ? 1 : 0, 'Low tide: ' + m1(s) + " (bottom " + Math.max(1, Math.round(share)) + "% of the day's range)");
+      const ts = tideShares();
+      c.push(share > ts.g ? 2 : share > ts.f ? 1 : 0, ts.need && share <= ts.g ? 'Too little water to launch (' + m1(s) + ', this spot needs ' + needTxt(ts.need) + ')' : 'Low tide: ' + m1(s) + " (bottom " + Math.max(1, Math.round(share)) + "% of the day's range)");
     }
     const off = []; for (let k = 0; k < c.length; k += 2) if (c[k] < 2) off.push([c[k], c[k + 1]]);
     if (!off.length) return { lv: 2, why: [] };
@@ -105,6 +106,10 @@ const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 
 const range = (a, unit = '') => { const v = a.filter(x => x != null); if (!v.length) return '–'; const lo = Math.round(Math.min(...v)), hi = Math.round(Math.max(...v)); return (lo === hi ? lo : lo + '–' + hi) + unit; };
 const maxOf = a => { const v = a.filter(x => x != null); return v.length ? Math.max(...v) : null; };
 const rainWords = (r, cap) => { const t = r == null ? 'rain –' : r === 0 ? 'no rain expected' : 'rain up to ' + r + '%'; return cap ? t[0].toUpperCase() + t.slice(1) : t; };
+// Tide thresholds as a share of the day's range: your limits, raised when the place is a launch spot that needs more water.
+const tideNeed = () => (S.place && (S.place.tide === 'mid' || S.place.tide === 'high') ? S.place.tide : null);
+const tideShares = () => { const L = S.lim, n = tideNeed(), ng = n === 'high' ? 75 : n === 'mid' ? 50 : 0; return { need: n, g: Math.max(L.lowShare, ng), f: ng ? Math.max(L.lowFair, ng - 15) : L.lowFair }; };
+const needTxt = n => (n === 'high' ? 'high tide' : 'mid tide or higher');
 const longest = (rs, d) => rs.filter(([a]) => a >= d.idx[0] && a <= d.idx[d.idx.length - 1]).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
 
 // ---------- rendering ----------
@@ -148,6 +153,7 @@ function renderTop() {
       ['Rain', (M.rainAt(i) ?? '–') + '%'],
     ];
     if (D.sst[i] != null) bits.push(['Water', D.sst[i].toFixed(0) + '°']);
+    if (tideNeed()) bits.push(['Launch', 'needs ' + needTxt(tideNeed())]);
     $('now').innerHTML = bits.map(([k, v]) => '<span><b>' + k + '</b>' + v + '</span>').join('');
   } else $('now').innerHTML = '';
 }
@@ -247,7 +253,7 @@ function cutsFor(d, p) {
   if (p === 'temp') return [[L.tempFairLo, 'fair', 'fair ≥' + L.tempFairLo + '°'], [L.tempLo, 'good', 'good ≥' + L.tempLo + '°'], [L.tempHi, 'good', 'good ≤' + L.tempHi + '°'], [L.tempFairHi, 'fair', 'fair ≤' + L.tempFairHi + '°']];
   if (p === 'wind') return [[L.windMax, 'good', 'good ≤' + L.windMax], [L.windFair, 'fair', 'fair ≤' + L.windFair]];
   if (p === 'rain') return [[L.rainMax, 'good', 'good ≤' + L.rainMax + '%'], [L.rainFair, 'fair', 'fair ≤' + L.rainFair + '%']];
-  if (p === 'tide' && d.lo != null && d.hi > d.lo) { const r = d.hi - d.lo, g = d.lo + L.lowShare / 100 * r, f = d.lo + L.lowFair / 100 * r; return [[g, 'good', 'good above ' + m1(g)], [f, 'fair', 'fair above ' + m1(f)]]; }
+  if (p === 'tide' && d.lo != null && d.hi > d.lo) { const r = d.hi - d.lo, ts = tideShares(), g = d.lo + ts.g / 100 * r, f = d.lo + ts.f / 100 * r; return [[g, 'good', 'good above ' + m1(g)], [f, 'fair', 'fair above ' + m1(f)]]; }
   return [];
 }
 function keyFor(d) {
@@ -256,7 +262,7 @@ function keyFor(d) {
   const txt = p === 'temp' ? 'Air ' + range(d.idx.map(i => D.temp[i]), '°') + ' · good ' + L.tempLo + '–' + L.tempHi + '°, fair ' + L.tempFairLo + '–' + L.tempFairHi + '°'
     : p === 'wind' ? 'Wind ' + range(d.idx.map(i => D.wind[i]), ' km/h') + ' · good ≤' + L.windMax + ', fair ≤' + L.windFair
     : p === 'rain' ? rainWords(maxOf(d.idx.map(M.rainAt)), true) + ' · good ≤' + L.rainMax + '%, fair ≤' + L.rainFair + '%'
-    : 'Tide ' + m1(d.lo).replace(' m', '') + ' to ' + m1(d.hi) + " · good when not in the lowest " + L.lowShare + "% of the day's range";
+    : 'Tide ' + m1(d.lo).replace(' m', '') + ' to ' + m1(d.hi) + (tideNeed() ? ' · this spot needs ' + needTxt(tideNeed()) : " · good when not in the lowest " + L.lowShare + "% of the day's range");
   return '<span style="color:var(--' + (p === 'temp' ? 'temp' : p === 'wind' ? 'wind' : p === 'tide' ? 'tide' : 'ink') + ')">' + esc(txt) + '</span>';
 }
 function markChips() {
@@ -437,5 +443,7 @@ render();
 if (S.cache && S.cache.key === placeKey(S.place)) status('Updated ' + ago(S.cache.data.at));
 load(false);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.kayak = { setPlace };
+window.kayak = { setPlace, lim: () => S.lim };
+// Ask the browser to keep this app's saved data even when the phone is low on space.
+if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
 }

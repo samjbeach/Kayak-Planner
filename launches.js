@@ -14,7 +14,7 @@ const SRC = { osm: 'OpenStreetMap', tfnsw: 'Transport for NSW boat ramp (© TfNS
 let mine = {}, water = {};
 try { mine = (JSON.parse(localStorage.getItem(KEY) || '{}').spots) || {}; } catch (e) {}
 try { water = JSON.parse(localStorage.getItem(WKEY) || '{}'); } catch (e) {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, spots: mine })); } catch (e) {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, spots: mine })); } catch (e) {} window.dispatchEvent(new Event('kayak-data-changed')); };
 const saveWater = () => { try { localStorage.setItem(WKEY, JSON.stringify(water)); } catch (e) {} };
 
 let map, api, layer, note, osm = {}, ramps = {}, openId = null;
@@ -132,6 +132,51 @@ async function checkWater(s) {
   return res;
 }
 
+// ---------- launch windows: when there's enough water, within your paddling hours ----------
+const MARINE = 'https://marine-api.open-meteo.com/v1/marine';
+const tides = {};
+async function tideFor(s) {
+  const k = s.lat.toFixed(3) + ',' + s.lon.toFixed(3), c = tides[k];
+  if (c && Date.now() - c.at < 3600000) return c;
+  const r = await fetch(MARINE + '?latitude=' + s.lat.toFixed(4) + '&longitude=' + s.lon.toFixed(4) + '&hourly=sea_level_height_msl&forecast_days=3&timezone=auto&timeformat=unixtime');
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const d = await r.json();
+  return (tides[k] = { at: Date.now(), zone: d.timezone, t: (d.hourly && d.hourly.time) || [], v: (d.hourly && d.hourly.sea_level_height_msl) || [] });
+}
+function windowsOf(td, need, lim) {
+  const thr = need === 'high' ? 0.75 : 0.5, now = Date.now() / 1000;
+  const kf = new Intl.DateTimeFormat('en-CA', { timeZone: td.zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const hf = new Intl.DateTimeFormat('en-GB', { timeZone: td.zone, hour: '2-digit', hourCycle: 'h23' });
+  const lab = new Intl.DateTimeFormat(navigator.language || 'en-AU', { timeZone: td.zone, hour: 'numeric' });
+  const wd = new Intl.DateTimeFormat(navigator.language || 'en-AU', { timeZone: td.zone, weekday: 'short' });
+  const hr = t => lab.format(t * 1000).replace(/\s/g, '').toLowerCase();
+  const days = [];
+  td.t.forEach((t, i) => { const key = kf.format(t * 1000); let d = days[days.length - 1]; if (!d || d.key !== key) days.push(d = { key, idx: [] }); d.idx.push(i); });
+  return days.map((d, n) => {
+    const v = d.idx.map(i => td.v[i]).filter(x => x != null);
+    if (!v.length) return null;
+    const lo = Math.min(...v), hi = Math.max(...v), runs = []; let a = -1;
+    d.idx.concat([-1]).forEach(i => {
+      const ok = i >= 0 && td.v[i] != null && hi > lo && (td.v[i] - lo) / (hi - lo) >= thr && td.t[i] + 3600 > now && (() => { const h = +hf.format(td.t[i] * 1000) % 24; return h >= lim.from && h < lim.until; })();
+      if (ok && a < 0) a = i; if (!ok && a >= 0) { runs.push(hr(td.t[a]) + '–' + hr(td.t[i - 1] + 3600)); a = -1; }
+    });
+    return { day: n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : wd.format((td.t[d.idx[0]] + 43200) * 1000), runs };
+  }).filter(Boolean);
+}
+function showWindows(s, need) {
+  const el = $('lsWin'); if (!el) return;
+  if (need !== 'mid' && need !== 'high') { el.innerHTML = ''; return; }
+  const lim = (window.kayak && window.kayak.lim && window.kayak.lim()) || { from: 7, until: 16 };
+  el.textContent = 'Working out launch windows…';
+  tideFor(s).then(td => {
+    if ($('lsWin') !== el) return;
+    const w = windowsOf(td, need, lim);
+    if (!w.length) { el.textContent = 'No tide data for this spot. Check the tide table before you go.'; return; }
+    el.innerHTML = '<b style="color:var(--ink)">Enough water to launch</b> (' + esc(need === 'high' ? 'high tide' : 'mid tide or higher') + ', ' + lim.from + ':00–' + lim.until + ':00)<br>'
+      + w.map(x => esc(x.day) + ': ' + (x.runs.length ? '<span style="color:var(--good)">' + esc(x.runs.join(', ')) + '</span>' : 'none')).join('<br>');
+  }).catch(() => { if ($('lsWin') === el) el.textContent = "Couldn't get the tide forecast right now."; });
+}
+
 // ---------- the card ----------
 function openCard(id) {
   const s = all()[id]; if (!s) return;
@@ -146,6 +191,7 @@ function openCard(id) {
     + '<div class="msg" id="lsWater">Checking the water around here…</div>'
     + '<div class="chips tight" id="lsStatus" role="group" aria-label="Your verdict" style="padding:12px 0 4px">' + STATUS.map(([k, v]) => '<button data-s="' + k + '" aria-pressed="' + (k === st) + '">' + v + '</button>').join('') + '</div>'
     + '<label class="field" style="margin-top:8px"><span>Tide needed to launch</span><select id="lsTide">' + TIDE.map(([k, v]) => '<option value="' + k + '"' + ((rec.tide || s.tide || 'any') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>'
+    + '<div class="msg" id="lsWin" style="margin:-4px 0 12px"></div>'
     + '<label class="field"><span>Notes</span><textarea id="lsNotes" maxlength="4000" placeholder="Parking, the carry to the water, mud at low tide…" style="min-height:80px">' + esc(rec.notes || '') + '</textarea></label>'
     + '<div class="row"><button class="btn" id="lsFc">Forecast here</button><a class="btn alt" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;destination=' + (+s.lat).toFixed(6) + ',' + (+s.lon).toFixed(6) + '">Directions</a><button class="btn alt" id="lsRoute">Route from here</button>'
     + (s.src === 'mine' ? '<button class="btn alt" id="lsDel" style="color:var(--bad)">Delete</button>' : '') + '</div>';
@@ -155,10 +201,11 @@ function openCard(id) {
     record(s).status = b.dataset.s; record(s).updated = Date.now(); save(); draw();
     $('lsStatus').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   });
-  $('lsTide').onchange = e => { record(s).tide = e.target.value; save(); };
-  $('lsNotes').oninput = e => { record(s).notes = e.target.value; save(); };
+  $('lsTide').onchange = e => { record(s).tide = e.target.value; record(s).updated = Date.now(); save(); showWindows(s, e.target.value); };
+  $('lsNotes').oninput = e => { record(s).notes = e.target.value; record(s).updated = Date.now(); save(); };
   if ($('lsName')) $('lsName').onchange = e => { record(s).name = e.target.value.trim() || 'My launch spot'; save(); draw(); };
-  $('lsFc').onclick = () => api.forecastAt(s.lat, s.lon, (mine[id] && mine[id].name) || s.name);
+  $('lsFc').onclick = () => api.forecastAt(s.lat, s.lon, (mine[id] && mine[id].name) || s.name, (mine[id] && mine[id].tide) || s.tide || 'any');
+  showWindows(s, rec.tide || s.tide || 'any');
   $('lsRoute').onclick = () => { closeCard(); api.startDraw(L.latLng(s.lat, s.lon)); };
   if ($('lsDel')) $('lsDel').onclick = () => { if (confirm('Delete this spot and its notes?')) { delete mine[id]; save(); closeCard(); draw(); } };
   checkWater(s).then(w => { if (openId === id && $('lsWater')) { $('lsWater').textContent = 'Water: ' + w.text + (s.src === 'tfnsw' ? '' : ' (from map data)'); $('lsWater').style.color = w.kind === 'sheltered' ? 'var(--good)' : w.kind === 'open' ? 'var(--fair)' : ''; } })
@@ -206,6 +253,13 @@ window.launches = {
   },
   start() { fetchArea(); },
   add, fromTrack, closeCard,
+  changedSince: at => Object.values(mine).filter(r => (r.updated || 0) > at).length,
+  // The tide a spot needs, for a forecast opened from it or from a route that starts there.
+  needAt(lat, lon) {
+    let best = null, d = 151;
+    for (const s of Object.values(all())) { const x = L.latLng(s.lat, s.lon).distanceTo([lat, lon]); if (x < d) { d = x; best = s; } }
+    return best ? ((mine[best.id] && mine[best.id].tide) || best.tide || null) : null;
+  },
   export: () => ({ v: 1, spots: mine }),
   import(data) { if (data && data.spots && typeof data.spots === 'object') { for (const [k, v] of Object.entries(data.spots)) if (v && typeof v.lat === 'number' && typeof v.lon === 'number' && typeof k === 'string') mine[k] = v; save(); draw(); } },
 };

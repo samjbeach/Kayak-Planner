@@ -10,7 +10,7 @@ const START = { c: [-33.62, 151.28], z: 10 };   // Sydney to the Central Coast
 let routes = [], prefs = { speed: 6, base: 'Street', seamarks: true, view: null };
 try { routes = JSON.parse(localStorage.getItem(RKEY) || '[]'); } catch (e) {}
 try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(PKEY) || '{}') }; } catch (e) {}
-const saveRoutes = () => { try { localStorage.setItem(RKEY, JSON.stringify(routes)); return true; } catch (e) { alert("Couldn't save: this phone's storage for the app is full or blocked."); return false; } };
+const saveRoutes = () => { try { localStorage.setItem(RKEY, JSON.stringify(routes)); setTimeout(backupState, 0); return true; } catch (e) { alert("Couldn't save: this phone's storage for the app is full or blocked."); return false; } };
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch (e) {} };
 
 // ---------- measuring ----------
@@ -78,8 +78,9 @@ function onTap(e) {
   const sp = el.querySelector('[data-act=spot]'); if (sp) sp.onclick = () => { map.closePopup(); window.launches.add(ll); };
 }
 
-function forecastAt(lat, lon, label) {
-  if (window.kayak && window.kayak.setPlace) window.kayak.setPlace({ label, lat, lon });
+function forecastAt(lat, lon, label, tide) {
+  const t = tide || (window.launches ? window.launches.needAt(lat, lon) : null);
+  if (window.kayak && window.kayak.setPlace) window.kayak.setPlace({ label, lat, lon, ...(t === 'mid' || t === 'high' ? { tide: t } : {}) });
   show('forecast');
 }
 
@@ -163,7 +164,22 @@ function listRoutes() {
   $('rlist').querySelectorAll('button').forEach(b => b.onclick = () => { $('routesDlg').close(); select(b.dataset.id, true); });
   $('speed').value = prefs.speed;
 }
-$('routesBtn').onclick = () => { listRoutes(); $('ioMsg').textContent = 'Routes are saved on this phone only. Back them up now and then.'; $('routesDlg').showModal(); };
+$('routesBtn').onclick = () => { listRoutes(); backupState(); $('routesDlg').showModal(); };
+
+// ---------- backups: what's changed since the last one, and a nudge when it's worth doing ----------
+const BKEY = 'kayak-backup';
+const lastBackup = () => { try { return +(JSON.parse(localStorage.getItem(BKEY) || '{}').at) || 0; } catch (e) { return 0; } };
+function backupState() {
+  const at = lastBackup(), n = routes.filter(r => (r.updated || r.created || 0) > at).length + (window.launches ? window.launches.changedSince(at) : 0);
+  const days = at ? Math.floor((Date.now() - at) / 86400000) : null;
+  const nudge = n >= 3 || (n > 0 && (days === null || days >= 7));
+  $('routesBtn').classList.toggle('dot', nudge);
+  $('bakOut').classList.toggle('alt', !nudge);
+  const when = at ? (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') : 'never';
+  $('ioMsg').textContent = 'Routes and launch spots are saved on this phone only. Last backup: ' + when + (n ? ' · ' + n + (n === 1 ? ' change' : ' changes') + ' since.' : ' · nothing new since.');
+  if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => { if (!p) $('ioMsg').textContent += ' Chrome may clear app data if your phone runs low on space, so backups matter.'; }).catch(() => {});
+}
+window.addEventListener('kayak-data-changed', backupState);
 $('speed').onchange = () => { const v = parseFloat($('speed').value); if (v >= 1 && v <= 15) { prefs.speed = v; savePrefs(); listRoutes(); if (selectedId) select(selectedId); } };
 $('newRoute').onclick = () => startDraw(null);
 
@@ -205,7 +221,7 @@ $('gpxFile').onchange = async e => {
     $('routesDlg').close(); select(r.id, true);
   } catch (err) { $('ioMsg').textContent = err.message; }
 };
-$('bakOut').onclick = () => download('Kayak Planner routes ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'kayak-planner', v: 1, exported: new Date().toISOString(), routes, launches: window.launches ? window.launches.export() : undefined }, null, 1), 'application/json');
+$('bakOut').onclick = () => { try { localStorage.setItem(BKEY, JSON.stringify({ at: Date.now() })); } catch (e) {} setTimeout(backupState, 0); download('Kayak Planner routes ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'kayak-planner', v: 1, exported: new Date().toISOString(), routes, launches: window.launches ? window.launches.export() : undefined }, null, 1), 'application/json'); };
 $('bakIn').onclick = () => $('bakFile').click();
 $('bakFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -247,4 +263,5 @@ $('tabForecast').onclick = () => show('forecast');
 $('tabMap').onclick = () => show('map');
 window.addEventListener('hashchange', () => show(location.hash === '#map' ? 'map' : 'forecast'));
 show(location.hash === '#map' ? 'map' : 'forecast');
+backupState();
 }
