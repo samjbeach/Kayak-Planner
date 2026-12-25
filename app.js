@@ -14,7 +14,7 @@ const nw = s => '<span style="white-space:nowrap">' + esc(s) + '</span>';
 
 // ---------- saved state ----------
 const KEY = 'kayak-conditions';
-let S = { place: SYDNEY, lim: { ...DEF }, recent: [], cache: null, day: 0, all: false };
+let S = { place: SYDNEY, lim: { ...DEF }, recent: [], cache: null, day: 0, all: false, span: 3 };
 try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) S = { ...S, ...s, lim: { ...DEF, ...(s.lim || {}) }, day: 0, all: false }; } catch (e) {}
 const save = () => { try { const { day, all, ...keep } = S; localStorage.setItem(KEY, JSON.stringify(keep)); } catch (e) {} };
 const placeKey = p => p.lat.toFixed(3) + ',' + p.lon.toFixed(3);
@@ -113,11 +113,12 @@ let M = null;
 function render() {
   const D = S.cache && S.cache.key === placeKey(S.place) ? S.cache.data : null;
   $('placeName').textContent = S.place.label.split(',')[0] || 'Choose a place';
+  $('overview').hidden = !D;
   if (!D) { $('next').textContent = ' '; $('now').innerHTML = ''; $('days').innerHTML = ''; $('detail').innerHTML = '<div class="empty">Fetching the forecast…</div>'; return; }
   M = model(D);
   if (M.now < 0 || M.now > M.hours.length - 24) { status('This saved forecast is out of date. Refresh when you have signal.', true); }
   if (S.day >= M.days.length) S.day = 0;
-  renderTop(); renderDays(); renderDetail();
+  renderTop(); renderOverview(); renderDays(); renderDetail();
 }
 
 function status(text, warn) { const el = $('status'); el.textContent = text; el.classList.toggle('warn', !!warn); }
@@ -208,27 +209,58 @@ function renderDetail() {
   drawChart();
 }
 
-function drawChart() {
-  const svg = $('chart'); if (!svg || !M) return;
-  const d = M.days[S.day], D = M.D, idx = d.idx, n = idx.length;
-  const W = svg.clientWidth || 340, H = 210, top = 8, bottom = 22, ph = H - top - bottom;
-  const X = k => (k + 0.5) / n * W, cell = W / n;
+// Draws air, wind, tide, rain and the good/fair shading for a run of hours: one day (hour labels) or several (day lines).
+function chartInto(svg, idx, multi, hourLabels) {
+  if (!svg || !M || !idx.length) return;
+  const D = M.D, n = idx.length;
+  const W = svg.clientWidth || 340, H = multi ? 180 : 210, top = 8, bottom = hourLabels ? 22 : 6, ph = H - top - bottom;
+  const X = k => (k + 0.5) / n * W, cell = W / n, sw = multi && n > 48 ? 2 : 2.5;
   const fit = (vals, least, lo, hi) => { const v = vals.filter(x => x != null); if (!v.length) return null; let a = Math.min(...v), b = Math.max(...v); if (b - a < least) { const c = (a + b) / 2; a = c - least / 2; b = c + least / 2; } return x => top + ph - (lo + (x - a) / (b - a) * (hi - lo)) * ph; };
   const T = fit(idx.map(i => D.temp[i]), 4, 0.25, 0.92), V = fit(idx.map(i => D.wind[i]), 10, 0.25, 0.92), S2 = fit(idx.map(i => D.tide[i]), 0.4, 0.05, 0.5);
   const line = (f, key) => { let s = '', pen = false; idx.forEach((i, k) => { const v = D[key][i]; if (v == null || !f) { pen = false; return; } s += (pen ? 'L' : 'M') + X(k).toFixed(1) + ' ' + f(v).toFixed(1) + ' '; pen = true; }); return s; };
   let out = '';
-  idx.forEach((i, k) => { const lv = M.g[i].lv; if (lv > 0) { const c = lv === 2 ? '153,235,170' : '255,155,66'; out += '<rect x="' + (k * cell).toFixed(1) + '" y="' + top + '" width="' + cell.toFixed(1) + '" height="' + ph + '" fill="rgba(' + c + ',' + (lv === 2 ? 0.28 : 0.35) + ')"/><rect x="' + (k * cell).toFixed(1) + '" y="' + top + '" width="' + cell.toFixed(1) + '" height="4" fill="rgb(' + c + ')"/>'; } });
+  idx.forEach((i, k) => { const lv = M.g[i].lv; if (lv > 0) { const c = lv === 2 ? '153,235,170' : '255,155,66'; out += '<rect x="' + (k * cell).toFixed(2) + '" y="' + top + '" width="' + (cell + 0.3).toFixed(2) + '" height="' + ph + '" fill="rgba(' + c + ',' + (lv === 2 ? 0.28 : 0.35) + ')"/><rect x="' + (k * cell).toFixed(2) + '" y="' + top + '" width="' + (cell + 0.3).toFixed(2) + '" height="4" fill="rgb(' + c + ')"/>'; } });
   if (S2) { const p = line(S2, 'tide'); if (p) { out += '<path d="' + p + 'L' + X(n - 1).toFixed(1) + ' ' + (top + ph) + ' L' + X(0).toFixed(1) + ' ' + (top + ph) + ' Z" fill="rgba(165,221,254,.22)"/><path d="' + p + '" fill="none" stroke="var(--tide)" stroke-width="2"/>'; } }
-  idx.forEach((i, k) => { const r = M.rainAt(i); if (r > 0) { const h = r / 100 * ph * 0.35; out += '<rect x="' + (k * cell + cell * 0.25).toFixed(1) + '" y="' + (top + ph - h).toFixed(1) + '" width="' + (cell * 0.5).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="rgba(255,255,255,.6)"/>'; } });
-  if (V) out += '<path d="' + line(V, 'wind') + '" fill="none" stroke="var(--wind)" stroke-width="2.5" stroke-dasharray="6 4" stroke-linecap="round"/>';
-  if (T) out += '<path d="' + line(T, 'temp') + '" fill="none" stroke="var(--temp)" stroke-width="2.5" stroke-linecap="round"/>';
+  idx.forEach((i, k) => { const r = M.rainAt(i); if (r > 0) { const h = r / 100 * ph * 0.35; out += '<rect x="' + (k * cell + cell * 0.2).toFixed(2) + '" y="' + (top + ph - h).toFixed(1) + '" width="' + Math.max(1, cell * 0.6).toFixed(2) + '" height="' + h.toFixed(1) + '" fill="rgba(255,255,255,.6)"/>'; } });
+  if (multi) idx.forEach((i, k) => { if (k > 0 && M.hours[i].d !== M.hours[idx[k - 1]].d) out += '<line x1="' + (k * cell).toFixed(1) + '" x2="' + (k * cell).toFixed(1) + '" y1="' + top + '" y2="' + (top + ph) + '" stroke="var(--line)" stroke-width="1"/>'; });
+  if (V) out += '<path d="' + line(V, 'wind') + '" fill="none" stroke="var(--wind)" stroke-width="' + sw + '" stroke-dasharray="6 4" stroke-linecap="round"/>';
+  if (T) out += '<path d="' + line(T, 'temp') + '" fill="none" stroke="var(--temp)" stroke-width="' + sw + '" stroke-linecap="round"/>';
   const k0 = idx.indexOf(M.now);
   if (k0 >= 0) { const x = X(k0) - cell / 2 + ((Date.now() / 1000 - D.t[M.now]) / 3600) * cell; out += '<line x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + top + '" y2="' + (top + ph) + '" stroke="#fff" stroke-width="1.5" stroke-dasharray="3 3"/>'; }
-  idx.forEach((i, k) => { const h = M.hours[i].h; if (h % 3 === 0 && k > 0 && k < n - 1) out += '<text x="' + (k * cell).toFixed(1) + '" y="' + (H - 6) + '" fill="var(--muted)" font-size="11" text-anchor="middle">' + esc(hourTxt(M, D.t[i])) + '</text>'; });
+  if (hourLabels) idx.forEach((i, k) => { const h = M.hours[i].h; if (h % 3 === 0 && k > 0 && k < n - 1) out += '<text x="' + (k * cell).toFixed(1) + '" y="' + (H - 6) + '" fill="var(--muted)" font-size="11" text-anchor="middle">' + esc(hourTxt(M, D.t[i])) + '</text>'; });
   svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
   svg.innerHTML = out;
 }
-new ResizeObserver(() => drawChart()).observe(document.querySelector('main'));
+function drawChart() { if (M && M.days[S.day]) chartInto($('chart'), M.days[S.day].idx, false, true); }
+
+// ---------- overview: 1 to 5 days at a glance ----------
+const spanDays = () => M.days.slice(0, Math.max(1, Math.min(5, Math.round(S.span) || 3, M.days.length)));
+function renderOverview() {
+  const days = spanDays(), span = days.length, idx = days.flatMap(d => d.idx), D = M.D, from = Math.max(0, M.now);
+  $('seg').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.n === span)); b.disabled = +b.dataset.n > M.days.length; });
+  const left = idx.filter(i => i >= from), good = left.filter(i => M.g[i].lv === 2).length, fair = left.filter(i => M.g[i].lv === 1).length;
+  const when = span === 1 ? 'Today' : 'Today to ' + dayName(M, days[span - 1], 'short').replace('Tomorrow', 'tomorrow');
+  $('osub').textContent = when + ': ' + (good || fair ? good + ' good ' + (good === 1 ? 'hour' : 'hours') + ' to come' + (fair ? ', ' + fair + ' fair' : '') : 'no good or fair hours to come');
+  const tv = idx.map(i => D.tide[i]).filter(x => x != null);
+  $('okey').innerHTML = '<span style="color:var(--temp)">Air ' + range(idx.map(i => D.temp[i]), '°') + '</span><span style="color:var(--wind)">Wind ' + range(idx.map(i => D.wind[i]), ' km/h') + '</span><span style="color:var(--tide)">Tide' + (tv.length ? ' ' + m1(Math.min(...tv)).replace(' m', '') + ' to ' + m1(Math.max(...tv)) : ' –') + '</span><span style="color:var(--soft)">Bars: rain</span>';
+  const ax = $('oaxis');
+  if (span === 1) { ax.hidden = true; }
+  else {
+    ax.hidden = false;
+    ax.style.gridTemplateColumns = days.map(d => d.idx.length + 'fr').join(' ');
+    ax.innerHTML = days.map(d => '<span>' + esc(d.n === 0 ? 'Today' : F(D.zone, { weekday: span > 3 ? 'short' : 'long' }).format((M.hours[d.idx[0]].t + 43200) * 1000)) + '</span>').join('');
+  }
+  drawOverview();
+}
+function drawOverview() { if (M) { const days = spanDays(); chartInto($('ochart'), days.flatMap(d => d.idx), days.length > 1, days.length === 1); } }
+document.querySelectorAll('#seg button').forEach(b => b.onclick = () => { S.span = +b.dataset.n; save(); renderOverview(); });
+// Tap a day on the overview to open it below.
+$('ochart').onclick = e => {
+  if (!M) return; const idx = spanDays().flatMap(d => d.idx), svg = $('ochart');
+  const k = Math.max(0, Math.min(idx.length - 1, Math.floor(e.offsetX / (svg.clientWidth || 1) * idx.length)));
+  S.day = M.hours[idx[k]].d; renderDays(); renderDetail(); $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+new ResizeObserver(() => { drawOverview(); drawChart(); }).observe(document.querySelector('main'));
 
 // ---------- loading ----------
 let busy = false;
@@ -312,7 +344,7 @@ document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e =
 $('refreshBtn').onclick = () => load(true);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { render(); load(false); } });
 window.addEventListener('online', () => load(false));
-setInterval(() => { if (document.visibilityState === 'visible' && M) { renderTop(); } }, 5 * 60000);
+setInterval(() => { if (document.visibilityState === 'visible' && M) { renderTop(); drawOverview(); } }, 5 * 60000);
 render();
 if (S.cache && S.cache.key === placeKey(S.place)) status('Updated ' + ago(S.cache.data.at));
 load(false);

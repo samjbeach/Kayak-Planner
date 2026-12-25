@@ -43,6 +43,19 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .now{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-weight:600}
 .now b{font-weight:400;color:var(--soft);margin-right:4px}
 
+/* Overview: 1 to 5 days */
+section.overview{padding:16px 16px 0}
+.ohead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px 12px;margin-bottom:10px}
+.ohead h2{margin:0}
+.ohead .sub{margin:2px 0 0}
+.seg{display:flex;background:var(--box);border-radius:12px;padding:3px;flex:none}
+.seg button{width:44px;height:40px;border-radius:9px;font-weight:700;color:var(--soft)}
+.seg button[aria-pressed=true]{background:var(--temp);color:#1b1b1b}
+.seg button:disabled{opacity:.35}
+#ochart{display:block;width:100%;height:180px;cursor:pointer}
+.oaxis{display:grid;font-size:12px;font-weight:600;color:var(--muted);padding:4px 0 0}
+.oaxis span{text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
 /* Days strip */
 .days{display:flex;gap:10px;padding:16px;scroll-snap-type:x mandatory}
 .day{flex:0 0 146px;scroll-snap-align:start;background:var(--box);border-radius:14px;padding:10px 12px;text-align:left;border:2px solid transparent}
@@ -168,6 +181,20 @@ textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--box);bord
     <div class="status" id="status">Loading…</div>
     <div class="next" id="next">&nbsp;</div>
     <div class="now" id="now"></div>
+  </section>
+
+  <section class="overview" id="overview">
+    <div class="ohead">
+      <div><h2>At a glance</h2><p class="sub" id="osub"></p></div>
+      <div class="seg" id="seg" role="group" aria-label="Days shown">
+        <button data-n="1" aria-label="1 day">1</button><button data-n="2" aria-label="2 days">2</button><button data-n="3" aria-label="3 days">3</button><button data-n="4" aria-label="4 days">4</button><button data-n="5" aria-label="5 days">5</button>
+      </div>
+    </div>
+    <div class="chart">
+      <div class="key" id="okey"></div>
+      <svg id="ochart" role="img" aria-label="Chart of air temperature, wind, tide and rain chance over the chosen days, with good hours shaded green and fair hours orange. Tap a day to see its detail."></svg>
+      <div class="oaxis" id="oaxis"></div>
+    </div>
   </section>
 
   <div class="days scroll" id="days" role="group" aria-label="Days"></div>
