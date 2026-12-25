@@ -38,7 +38,7 @@ function draw() {
   for (const s of Object.values(all())) {
     const st = statusOf(s);
     const style = st === 'no' ? { radius: 4, color: '#6b8794', weight: 1, fillColor: '#6b8794', fillOpacity: 0.7 }
-      : { radius: 8, weight: 3, color: st === 'candidate' ? (s.src === 'tfnsw' ? '#A5DDFE' : '#C8DBE3') : '#003A54',
+      : { radius: s.paddle ? 9 : 8, weight: s.paddle ? 4 : 3, color: st === 'candidate' ? (s.paddle ? '#99EBAA' : s.src === 'tfnsw' ? '#A5DDFE' : '#C8DBE3') : '#003A54',
           fillColor: st === 'paddled' ? '#99EBAA' : st === 'checked' ? '#FED48C' : '#003A54', fillOpacity: 1, opacity: s.private ? 0.5 : 1 };
     L.circleMarker([s.lat, s.lon], { ...style, bubblingMouseEvents: false })
       .on('click', e => { L.DomEvent.stop(e); if (api.isDrawing()) api.tap(e); else openCard(s.id); })
@@ -92,15 +92,28 @@ async function loadRamps() {
   try {
     const r = await fetch('data/boat-ramps.json');
     if (!r.ok) return;
-    for (const x of await r.json()) ramps['tfnsw:' + x.id] = { id: 'tfnsw:' + x.id, src: 'tfnsw', name: x.name, kind: 'Boat ramp', lat: x.lat, lon: x.lon,
-      info: [x.water && 'Waterway: ' + x.water, x.access && 'Launch access: ' + x.access, x.condition && 'Condition: ' + x.condition, x.facilities && x.facilities.length && 'Facilities: ' + x.facilities.join(', '), x.authority && 'Managed by ' + x.authority].filter(Boolean),
-      tide: /high/i.test(x.access || '') ? 'high' : 'any' };
+    for (const x of await r.json()) {
+      const paddle = /passive/i.test(x.access || '');
+      ramps['tfnsw:' + x.id] = { id: 'tfnsw:' + x.id, src: 'tfnsw', name: x.name, kind: paddle ? 'Paddle craft only' : 'Boat ramp', lat: x.lat, lon: x.lon, paddle,
+        waterName: x.water, waterKind: waterKindOf(x.water),
+        info: [paddle ? 'Paddle craft only: no motor boats' : x.access && 'Launch access: ' + x.access, x.condition && 'Condition: ' + x.condition, x.facilities && x.facilities.length && 'Facilities: ' + x.facilities.join(', '), x.authority && 'Managed by ' + x.authority].filter(Boolean),
+        tide: /^high tide only/i.test(x.access || '') ? 'high' : /mid to high/i.test(x.access || '') ? 'mid' : 'any' };
+    }
     draw();
   } catch (e) {}
 }
 
-// ---------- water type around a spot (from map data, on demand) ----------
+// ---------- water type around a spot ----------
+// Official ramps name their waterway, which beats guessing from map shapes.
+function waterKindOf(name) {
+  const n = String(name || '');
+  if (/ocean|botany bay|broken bay/i.test(n)) return 'open';
+  if (/harbour|pittwater/i.test(n)) return 'unclear';
+  if (/river|creek|lake|lagoon|broadwater|dam|water|inlet|canal|basin/i.test(n)) return 'sheltered';
+  return 'unclear';
+}
 async function checkWater(s) {
+  if (s.src === 'tfnsw' && s.waterName) return { kind: s.waterKind, text: s.waterName + (s.waterKind === 'open' ? ' (open water)' : s.waterKind === 'unclear' ? ' (harbour or bay: check exposure)' : '') };
   if (water[s.id]) return water[s.id];
   const ll = s.lat.toFixed(5) + ',' + s.lon.toFixed(5);
   const q = '[out:json][timeout:15];(way(around:250,' + ll + ')["waterway"~"^(river|stream|canal|tidal_channel)$"];nwr(around:250,' + ll + ')["natural"="water"];nwr(around:300,' + ll + ')["natural"="beach"];way(around:250,' + ll + ')["natural"="coastline"];);out tags;';
@@ -128,7 +141,7 @@ function openCard(id) {
   card.dataset.owner = 'launch';
   card.innerHTML = '<button class="icon x" id="lsX" aria-label="Close">✕</button>'
     + (s.src === 'mine' ? '<input id="lsName" maxlength="80" value="' + esc(s.name) + '" aria-label="Spot name" style="font-size:18px;font-weight:700;margin:0 40px 6px 0;width:calc(100% - 40px)">' : '<h2>' + esc(s.name) + '</h2>')
-    + '<div class="stat">' + esc(SRC[s.src] + (s.kind && s.src !== 'tfnsw' && s.src !== 'mine' ? ' · ' + s.kind : '')) + '</div>'
+    + '<div class="stat">' + esc(SRC[s.src] + (s.kind && s.src !== 'mine' && s.kind !== 'Boat ramp' ? ' · ' + s.kind : '')) + '</div>'
     + (s.info && s.info.length ? '<div class="msg">' + s.info.map(esc).join('<br>') + '</div>' : '')
     + '<div class="msg" id="lsWater">Checking the water around here…</div>'
     + '<div class="chips tight" id="lsStatus" role="group" aria-label="Your verdict" style="padding:12px 0 4px">' + STATUS.map(([k, v]) => '<button data-s="' + k + '" aria-pressed="' + (k === st) + '">' + v + '</button>').join('') + '</div>'
@@ -148,7 +161,7 @@ function openCard(id) {
   $('lsFc').onclick = () => api.forecastAt(s.lat, s.lon, (mine[id] && mine[id].name) || s.name);
   $('lsRoute').onclick = () => { closeCard(); api.startDraw(L.latLng(s.lat, s.lon)); };
   if ($('lsDel')) $('lsDel').onclick = () => { if (confirm('Delete this spot and its notes?')) { delete mine[id]; save(); closeCard(); draw(); } };
-  checkWater(s).then(w => { if (openId === id && $('lsWater')) { $('lsWater').textContent = 'Water: ' + w.text + ' (from map data)'; $('lsWater').style.color = w.kind === 'sheltered' ? 'var(--good)' : w.kind === 'open' ? 'var(--fair)' : ''; } })
+  checkWater(s).then(w => { if (openId === id && $('lsWater')) { $('lsWater').textContent = 'Water: ' + w.text + (s.src === 'tfnsw' ? '' : ' (from map data)'); $('lsWater').style.color = w.kind === 'sheltered' ? 'var(--good)' : w.kind === 'open' ? 'var(--fair)' : ''; } })
     .catch(() => { if (openId === id && $('lsWater')) $('lsWater').textContent = "Couldn't check the water type right now."; });
 }
 
