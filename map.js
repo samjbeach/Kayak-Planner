@@ -34,10 +34,16 @@ function init() {
   const sea = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 18, attribution: 'Sea marks © <a href="https://www.openseamap.org">OpenSeaMap</a>' });
   (bases[prefs.base] || bases.Street).addTo(map);
   if (prefs.seamarks) sea.addTo(map);
-  L.control.layers(bases, { 'Sea marks': sea }, { position: 'topright' }).addTo(map);
+  const ctl = L.control.layers(bases, { 'Sea marks': sea }, { position: 'topright' }).addTo(map);
+  if (window.launches) {
+    const spots = window.launches.init(map, { card: $('routeCard'), fabs: $('fabs'), isDrawing: () => !!drawing, tap: e => onTap(e),
+      closeRoute: () => { if (selectedId) select(null); }, forecastAt, startDraw: ll => startDraw(null, [ll]) });
+    ctl.addOverlay(spots, 'Launch spots');
+    if (prefs.launches !== false) { spots.addTo(map); window.launches.start(); }
+  }
   map.attributionControl.setPrefix(false);
   map.on('baselayerchange', e => { prefs.base = e.name; savePrefs(); });
-  map.on('overlayadd overlayremove', e => { prefs.seamarks = e.type === 'overlayadd'; savePrefs(); });
+  map.on('overlayadd overlayremove', e => { const on = e.type === 'overlayadd'; if (e.name === 'Sea marks') prefs.seamarks = on; else if (e.name === 'Launch spots') prefs.launches = on; savePrefs(); });
   map.on('moveend', () => { const c = map.getCenter(); prefs.view = { c: [c.lat, c.lng], z: map.getZoom() }; savePrefs(); });
   map.on('click', onTap);
   routeLayer = L.layerGroup().addTo(map); drawLayer = L.layerGroup().addTo(map); meLayer = L.layerGroup().addTo(map);
@@ -61,13 +67,15 @@ function drawRoutes() {
 
 function onTap(e) {
   if (drawing) { drawing.push(e.latlng); renderDraw(); return; }
+  if (window.launches && window.launches.closeCard()) return;
   if (selectedId) { select(null); return; }
   // A tap on open map: offer the forecast for that spot, or a route starting there.
   const ll = e.latlng;
-  const pop = L.popup({ closeButton: true }).setLatLng(ll).setContent('<div class="pop"><button class="btn" data-act="here">Forecast here</button><button class="btn alt" data-act="start">Start a route here</button></div>').openOn(map);
+  const pop = L.popup({ closeButton: true }).setLatLng(ll).setContent('<div class="pop"><button class="btn" data-act="here">Forecast here</button><button class="btn alt" data-act="start">Start a route here</button>' + (window.launches ? '<button class="btn alt" data-act="spot">Add launch spot</button>' : '') + '</div>').openOn(map);
   const el = pop.getElement();
   el.querySelector('[data-act=here]').onclick = () => { map.closePopup(); forecastAt(ll.lat, ll.lng, 'Spot on map, ' + ll.lat.toFixed(3) + ' ' + ll.lng.toFixed(3)); };
   el.querySelector('[data-act=start]').onclick = () => { map.closePopup(); startDraw(null, [ll]); };
+  const sp = el.querySelector('[data-act=spot]'); if (sp) sp.onclick = () => { map.closePopup(); window.launches.add(ll); };
 }
 
 function forecastAt(lat, lon, label) {
@@ -139,7 +147,7 @@ function select(id, fit) {
     + (r.notes ? '<p class="notes">' + esc(r.notes) + '</p>' : '<p class="notes" style="font-style:italic">No notes yet. Tap Edit to add some.</p>')
     + '<div class="msg">Saved ' + esc(made) + '</div>'
     + '<div class="row"><button class="btn" id="cardFc">Forecast at start</button><button class="btn alt" id="cardEdit">Edit</button><button class="btn alt" id="cardGpx">GPX</button><button class="btn alt" id="cardDel" style="color:var(--bad)">Delete</button></div>';
-  card.hidden = false; $('fabs').hidden = true;
+  card.hidden = false; card.dataset.owner = 'route'; $('fabs').hidden = true;
   $('cardX').onclick = () => select(null);
   $('cardFc').onclick = () => forecastAt(r.pts[0][0], r.pts[0][1], r.name);
   $('cardEdit').onclick = () => startDraw(r);
@@ -193,10 +201,11 @@ $('gpxFile').onchange = async e => {
     const g = parseGpx(await readFile(f)), now = Date.now();
     const r = { id: newId(), name: g.name || f.name.replace(/\.gpx$/i, ''), notes: g.notes, pts: g.pts, created: now, updated: now };
     routes.push(r); if (!saveRoutes()) return;
+    if (window.launches) window.launches.fromTrack(r.name, r.pts[0]);
     $('routesDlg').close(); select(r.id, true);
   } catch (err) { $('ioMsg').textContent = err.message; }
 };
-$('bakOut').onclick = () => download('Kayak Planner routes ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'kayak-planner', v: 1, exported: new Date().toISOString(), routes }, null, 1), 'application/json');
+$('bakOut').onclick = () => download('Kayak Planner routes ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'kayak-planner', v: 1, exported: new Date().toISOString(), routes, launches: window.launches ? window.launches.export() : undefined }, null, 1), 'application/json');
 $('bakIn').onclick = () => $('bakFile').click();
 $('bakFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -207,6 +216,7 @@ $('bakFile').onchange = async e => {
       .map(r => ({ id: r.id, name: String(r.name || 'Untitled route').slice(0, 80), notes: String(r.notes || '').slice(0, 4000), pts: r.pts.map(p => [+p[0], +p[1]]), created: +r.created || Date.now(), updated: +r.updated || Date.now() }));
     const ids = new Set(ok.map(r => r.id));
     routes = routes.filter(r => !ids.has(r.id)).concat(ok); saveRoutes();
+    if (data.launches && window.launches) window.launches.import(data.launches);
     listRoutes(); drawRoutes(); $('ioMsg').textContent = 'Restored ' + ok.length + (ok.length === 1 ? ' route.' : ' routes.');
   } catch (err) { $('ioMsg').textContent = err instanceof SyntaxError ? "That file isn't valid JSON." : err.message; }
 };
