@@ -22,7 +22,7 @@ const round6 = ll => [Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) /
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---------- map ----------
-let map = null, routeLayer, drawLayer, meLayer, drawing = null, editingId = null, selectedId = null;
+let popupClosedAt = 0, map = null, routeLayer, drawLayer, meLayer, drawing = null, editingId = null, selectedId = null;
 
 function init() {
   map = L.map('map', { zoomControl: false }).setView(prefs.view ? prefs.view.c : START.c, prefs.view ? prefs.view.z : START.z);
@@ -46,6 +46,8 @@ function init() {
   map.on('overlayadd overlayremove', e => { const on = e.type === 'overlayadd'; if (e.name === 'Sea marks') prefs.seamarks = on; else if (e.name === 'Launch spots') prefs.launches = on; savePrefs(); });
   map.on('moveend', () => { const c = map.getCenter(); prefs.view = { c: [c.lat, c.lng], z: map.getZoom() }; savePrefs(); });
   map.on('click', onTap);
+  // Leaflet closes an open popup just before the click arrives; remember when, so that tap only closes it.
+  map.on('popupclose', () => { popupClosedAt = Date.now(); });
   routeLayer = L.layerGroup().addTo(map); drawLayer = L.layerGroup().addTo(map); meLayer = L.layerGroup().addTo(map);
   drawRoutes();
 }
@@ -68,6 +70,7 @@ function drawRoutes() {
 
 function onTap(e) {
   if (drawing) { drawing.push(e.latlng); renderDraw(); return; }
+  if (Date.now() - popupClosedAt < 400) return;
   if (window.launches && window.launches.closeCard()) return;
   if (selectedId) { select(null); return; }
   // A tap on open map: offer the forecast for that spot, or a route starting there.
