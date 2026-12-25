@@ -147,7 +147,7 @@ function openCard(id) {
     + '<div class="chips tight" id="lsStatus" role="group" aria-label="Your verdict" style="padding:12px 0 4px">' + STATUS.map(([k, v]) => '<button data-s="' + k + '" aria-pressed="' + (k === st) + '">' + v + '</button>').join('') + '</div>'
     + '<label class="field" style="margin-top:8px"><span>Tide needed to launch</span><select id="lsTide">' + TIDE.map(([k, v]) => '<option value="' + k + '"' + ((rec.tide || s.tide || 'any') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>'
     + '<label class="field"><span>Notes</span><textarea id="lsNotes" maxlength="4000" placeholder="Parking, the carry to the water, mud at low tide…" style="min-height:80px">' + esc(rec.notes || '') + '</textarea></label>'
-    + '<div class="row"><button class="btn" id="lsFc">Forecast here</button><button class="btn alt" id="lsRoute">Route from here</button>'
+    + '<div class="row"><button class="btn" id="lsFc">Forecast here</button><a class="btn alt" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;destination=' + (+s.lat).toFixed(6) + ',' + (+s.lon).toFixed(6) + '">Directions</a><button class="btn alt" id="lsRoute">Route from here</button>'
     + (s.src === 'mine' ? '<button class="btn alt" id="lsDel" style="color:var(--bad)">Delete</button>' : '') + '</div>';
   card.hidden = false; api.fabs.hidden = true;
   $('lsX').onclick = closeCard;

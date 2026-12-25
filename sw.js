@@ -2,8 +2,8 @@
 // the app saves the last one it fetched and shows it when there is no signal.
 // The beta copy at /beta/ keeps its own cache, so neither copy clears the other's.
 const PREFIX = self.registration.scope.includes('/beta/') ? 'kayak-beta-' : 'kayak-v';
-const CACHE = PREFIX + '8';
-const SHELL = ['./', 'index.html', 'app.js?v=8', 'map.js?v=8', 'launches.js?v=8', 'data/boat-ramps.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+const CACHE = PREFIX + '9';
+const SHELL = ['./', 'index.html', 'app.js?v=9', 'map.js?v=9', 'launches.js?v=9', 'data/boat-ramps.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png'];
 
 self.addEventListener('install', e => {
