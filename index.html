@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Kayak Conditions</title>
+<title>Kayak Planner</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#045A7E">
 <meta name="description" content="When the water is good to paddle: wind, tide, rain and temperature, hour by hour.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <style>
 :root{
   --ground:#045A7E;--deep:#003A54;--box:#014867;--line:#2F7694;--ink:#fff;--soft:#C8DBE3;--muted:#9EB9C5;
@@ -19,7 +20,8 @@
 html{background:var(--deep)}
 body{margin:0;background:var(--deep);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-main{max-width:760px;margin:0 auto}
+main{max-width:760px;margin:0 auto;padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+[hidden]{display:none!important}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--temp);outline-offset:2px}
 .scroll{overflow-x:auto;scrollbar-width:none}.scroll::-webkit-scrollbar{display:none}
@@ -101,10 +103,55 @@ input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--box);
 .grid input{text-align:center;padding:8px 4px}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
 .empty{padding:40px 16px;text-align:center;color:var(--soft)}
+
+/* Tab bar */
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:1200;display:flex;background:var(--deep);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:60px;font-size:12px;font-weight:600;color:var(--muted)}
+.tabs button svg{width:24px;height:24px}
+.tabs button[aria-current=page]{color:var(--temp)}
+
+/* Map view */
+#view-map{position:fixed;left:0;right:0;top:0;bottom:calc(61px + env(safe-area-inset-bottom))}
+#map{position:absolute;inset:0;background:#0b3247}
+.leaflet-container{font:inherit}
+.leaflet-control-layers{border-radius:12px!important;font-size:15px}
+.leaflet-control-layers-toggle{width:44px!important;height:44px!important}
+.leaflet-top{top:env(safe-area-inset-top)}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--deep);color:var(--ink)}
+.leaflet-popup-content{margin:12px 14px;font-size:15px}
+.pop{display:flex;flex-direction:column;gap:8px;min-width:170px}
+.pop .btn{width:100%}
+.vtx{background:var(--temp);border:3px solid var(--deep);border-radius:50%;box-shadow:0 0 0 2px var(--temp)}
+.vtx.first{background:var(--good);box-shadow:0 0 0 2px var(--good)}
+.fabs{position:absolute;right:12px;bottom:30px;z-index:1100;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+.fab{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:var(--deep);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.fab svg{width:24px;height:24px}
+.fab.main{background:var(--temp);color:#1b1b1b;border:0;width:auto;padding:0 18px;display:flex;gap:8px;font-weight:700}
+.drawbar{position:absolute;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:1100;background:var(--deep);border:1px solid var(--line);border-radius:14px;padding:10px 12px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.drawbar .stat{font-size:20px;font-weight:700;color:var(--temp)}
+.drawbar .hint{font-size:13px;color:var(--soft)}
+.drawbar .row{margin-top:8px;gap:8px}
+.drawbar .btn{flex:1;padding:0 10px}
+.card{position:absolute;left:10px;right:10px;bottom:28px;z-index:1100;background:var(--deep);border:1px solid var(--line);border-radius:16px;padding:14px;max-height:55%;overflow:auto;box-shadow:0 4px 18px rgba(0,0,0,.4)}
+.card h2{margin:0 36px 2px 0;font-size:20px}
+.card .x{position:absolute;top:6px;right:6px}
+.card .stat{color:var(--temp);font-weight:600}
+.card .notes{white-space:pre-wrap;color:var(--soft);font-size:15px;margin:8px 0 0}
+.card .row{margin-top:12px;gap:8px}
+.card .btn{flex:1 1 auto;padding:0 12px}
+.rlist{list-style:none;margin:0;padding:0}
+.rlist button{width:100%;text-align:left;min-height:56px;padding:8px 4px;border-top:1px solid var(--line)}
+.rlist small{display:block;color:var(--soft);font-size:13px}
+textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--box);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-height:120px;resize:vertical}
+.field{display:block;margin-bottom:12px}
+.field span{display:block;font-size:13px;color:var(--soft);margin-bottom:4px}
+.sec{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+.sec h3{margin:0 0 8px;font-size:16px}
+.msg{font-size:14px;color:var(--soft);margin-top:8px}
 </style>
 </head>
 <body>
-<main>
+<main id="view-forecast">
   <section class="top">
     <div class="bar">
       <button class="place" id="placeBtn" aria-label="Change location">
@@ -133,6 +180,65 @@ input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--box);
   </div>
 </main>
 
+
+<section id="view-map" hidden aria-label="Map">
+  <div id="map"></div>
+  <div class="drawbar" id="drawbar" hidden>
+    <div class="stat" id="drawStat">Tap the map to start</div>
+    <div class="hint" id="drawHint">Tap to add points. Drag a point to move it.</div>
+    <div class="row">
+      <button class="btn alt" id="undoBtn" type="button">Undo</button>
+      <button class="btn alt" id="cancelDraw" type="button">Cancel</button>
+      <button class="btn" id="doneDraw" type="button">Done</button>
+    </div>
+  </div>
+  <div class="card" id="routeCard" hidden></div>
+  <div class="fabs" id="fabs">
+    <button class="fab" id="locateBtn" aria-label="Show my location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+    <button class="fab" id="routesBtn" aria-label="Saved routes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.2"/><circle cx="3.5" cy="12" r="1.2"/><circle cx="3.5" cy="18" r="1.2"/></svg></button>
+    <button class="fab main" id="newRoute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Route</button>
+  </div>
+</section>
+
+<nav class="tabs" aria-label="Sections">
+  <button id="tabForecast" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 15c2 0 2-1.5 4.5-1.5S10 15 12 15s2.5-1.5 4.5-1.5S19 15 21 15M3 19c2 0 2-1.5 4.5-1.5S10 19 12 19s2.5-1.5 4.5-1.5S19 19 21 19"/><circle cx="12" cy="7" r="3"/></svg>Forecast</button>
+  <button id="tabMap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>Map</button>
+</nav>
+
+<dialog id="saveDlg" aria-label="Save route">
+  <div class="sheet">
+    <h2>Save route <button class="icon" data-close aria-label="Close">✕</button></h2>
+    <form id="saveForm">
+      <label class="field"><span>Name</span><input id="rName" required maxlength="80" placeholder="e.g. Balmoral to Chowder Bay"></label>
+      <label class="field"><span>Notes</span><textarea id="rNotes" maxlength="4000" placeholder="Launch spot, parking, things to watch for, best tide…"></textarea></label>
+      <div class="msg" id="saveStat"></div>
+      <div class="row"><button class="btn" type="submit">Save</button></div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="routesDlg" aria-label="Saved routes">
+  <div class="sheet">
+    <h2>Saved routes <button class="icon" data-close aria-label="Close">✕</button></h2>
+    <ul class="rlist" id="rlist"></ul>
+    <div class="sec">
+      <h3>Paddling speed</h3>
+      <label class="field"><span>Used for time estimates (km/h)</span><input id="speed" type="number" inputmode="decimal" min="1" max="15" step="0.5"></label>
+    </div>
+    <div class="sec">
+      <h3>Import and backup</h3>
+      <div class="row" style="margin-top:0">
+        <button class="btn alt" id="gpxIn" type="button">Import GPX</button>
+        <button class="btn alt" id="bakOut" type="button">Back up all</button>
+        <button class="btn alt" id="bakIn" type="button">Restore backup</button>
+      </div>
+      <input type="file" id="gpxFile" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden>
+      <input type="file" id="bakFile" accept=".json,application/json" hidden>
+      <div class="msg" id="ioMsg">Routes are saved on this phone only. Back them up now and then.</div>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="searchDlg" aria-label="Choose a place">
   <div class="sheet">
     <h2>Choose a place <button class="icon" data-close aria-label="Close">✕</button></h2>
@@ -157,6 +263,8 @@ input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--box);
   </div>
 </dialog>
 
+<script src="vendor/leaflet/leaflet.js"></script>
 <script src="app.js"></script>
+<script src="map.js"></script>
 </body>
 </html>

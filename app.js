@@ -317,4 +317,5 @@ render();
 if (S.cache && S.cache.key === placeKey(S.place)) status('Updated ' + ago(S.cache.data.at));
 load(false);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.kayak = { setPlace };
 }

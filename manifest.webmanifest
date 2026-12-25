@@ -1,7 +1,7 @@
 {
-  "name": "Kayak Conditions",
+  "name": "Kayak Planner",
   "short_name": "Kayak",
-  "description": "When the water is good to paddle: wind, tide, rain and temperature, hour by hour.",
+  "description": "Paddling forecasts and route planning: wind, tide, rain and temperature hour by hour, plus your own routes on a map.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
