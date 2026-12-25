@@ -9,7 +9,7 @@ const KEY = 'kayak-launches', WKEY = 'kayak-water';
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 const STATUS = [['candidate', 'To check'], ['checked', 'Checked'], ['paddled', 'Paddled'], ['no', 'Not for me']];
 const TIDE = [['any', 'Any tide'], ['mid', 'Mid tide or higher'], ['high', 'High tide only']];
-const SRC = { osm: 'OpenStreetMap', tfnsw: 'Transport for NSW boat ramp', mine: 'Your spot' };
+const SRC = { osm: 'OpenStreetMap', tfnsw: 'Transport for NSW boat ramp (© TfNSW, CC BY 4.0)', mine: 'Your spot' };
 
 let mine = {}, water = {};
 try { mine = (JSON.parse(localStorage.getItem(KEY) || '{}').spots) || {}; } catch (e) {}
