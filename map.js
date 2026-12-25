@@ -10,7 +10,7 @@ const START = { c: [-33.62, 151.28], z: 10 };   // Sydney to the Central Coast
 let routes = [], prefs = { speed: 6, base: 'Street', seamarks: true, view: null };
 try { routes = JSON.parse(localStorage.getItem(RKEY) || '[]'); } catch (e) {}
 try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(PKEY) || '{}') }; } catch (e) {}
-const saveRoutes = () => { try { localStorage.setItem(RKEY, JSON.stringify(routes)); setTimeout(backupState, 0); return true; } catch (e) { alert("Couldn't save: this phone's storage for the app is full or blocked."); return false; } };
+const saveRoutes = () => { try { localStorage.setItem(RKEY, JSON.stringify(routes)); window.dispatchEvent(new Event('kayak-data-changed')); return true; } catch (e) { alert("Couldn't save: this phone's storage for the app is full or blocked."); return false; } };
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch (e) {} };
 
 // ---------- measuring ----------
@@ -51,6 +51,7 @@ function init() {
 }
 
 function drawRoutes() {
+  if (!routeLayer) return;
   routeLayer.clearLayers();
   for (const r of routes) {
     if (drawing && r.id === editingId) continue;   // the route being edited is drawn by renderDraw
@@ -157,14 +158,9 @@ function select(id, fit) {
 }
 
 // ---------- saved routes list ----------
-function listRoutes() {
-  const items = routes.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
-  $('rlist').innerHTML = items.length ? items.map(r => '<li><button data-id="' + esc(r.id) + '">' + esc(r.name) + '<small>' + esc(kmTxt(lengthM(r.pts)) + ' · ≈ ' + timeTxt(lengthM(r.pts)) + (r.notes ? ' · ' + r.notes.slice(0, 60) : '')) + '</small></button></li>').join('')
-    : '<li class="msg" style="padding:8px 0 4px">No routes yet. Close this and tap <b>+ Route</b>, or import a GPX file.</li>';
-  $('rlist').querySelectorAll('button').forEach(b => b.onclick = () => { $('routesDlg').close(); select(b.dataset.id, true); });
-  $('speed').value = prefs.speed;
-}
-$('routesBtn').onclick = () => { listRoutes(); backupState(); $('routesDlg').showModal(); };
+function listRoutes() { $('speed').value = prefs.speed; }
+const openTools = () => { listRoutes(); backupState(); $('routesDlg').showModal(); };
+$('routesBtn').onclick = () => show('saved');
 
 // ---------- backups: what's changed since the last one, and a nudge when it's worth doing ----------
 const BKEY = 'kayak-backup';
@@ -173,14 +169,14 @@ function backupState() {
   const at = lastBackup(), n = routes.filter(r => (r.updated || r.created || 0) > at).length + (window.launches ? window.launches.changedSince(at) : 0);
   const days = at ? Math.floor((Date.now() - at) / 86400000) : null;
   const nudge = n >= 3 || (n > 0 && (days === null || days >= 7));
-  $('routesBtn').classList.toggle('dot', nudge);
+  ['routesBtn', 'tabSaved', 'savedTools'].forEach(k => $(k) && $(k).classList.toggle('nudge', nudge));
   $('bakOut').classList.toggle('alt', !nudge);
   const when = at ? (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') : 'never';
   $('ioMsg').textContent = 'Routes and launch spots are saved on this phone only. Last backup: ' + when + (n ? ' · ' + n + (n === 1 ? ' change' : ' changes') + ' since.' : ' · nothing new since.');
   if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => { if (!p) $('ioMsg').textContent += ' Chrome may clear app data if your phone runs low on space, so backups matter.'; }).catch(() => {});
 }
 window.addEventListener('kayak-data-changed', backupState);
-$('speed').onchange = () => { const v = parseFloat($('speed').value); if (v >= 1 && v <= 15) { prefs.speed = v; savePrefs(); listRoutes(); if (selectedId) select(selectedId); } };
+$('speed').onchange = () => { const v = parseFloat($('speed').value); if (v >= 1 && v <= 15) { prefs.speed = v; savePrefs(); listRoutes(); if (map && selectedId) select(selectedId); window.dispatchEvent(new Event('kayak-data-changed')); } };
 $('newRoute').onclick = () => startDraw(null);
 
 // ---------- files ----------
@@ -218,7 +214,7 @@ $('gpxFile').onchange = async e => {
     const r = { id: newId(), name: g.name || f.name.replace(/\.gpx$/i, ''), notes: g.notes, pts: g.pts, created: now, updated: now };
     routes.push(r); if (!saveRoutes()) return;
     if (window.launches) window.launches.fromTrack(r.name, r.pts[0]);
-    $('routesDlg').close(); select(r.id, true);
+    $('routesDlg').close(); show('map'); setTimeout(() => select(r.id, true), 0);
   } catch (err) { $('ioMsg').textContent = err.message; }
 };
 $('bakOut').onclick = () => { try { localStorage.setItem(BKEY, JSON.stringify({ at: Date.now() })); } catch (e) {} setTimeout(backupState, 0); download('Kayak Planner routes ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'kayak-planner', v: 1, exported: new Date().toISOString(), routes, launches: window.launches ? window.launches.export() : undefined }, null, 1), 'application/json'); };
@@ -229,11 +225,11 @@ $('bakFile').onchange = async e => {
     const data = JSON.parse(await readFile(f)), list = Array.isArray(data) ? data : data.routes;
     if (!Array.isArray(list)) throw new Error("That isn't a Kayak Planner backup.");
     const ok = list.filter(r => r && typeof r.id === 'string' && Array.isArray(r.pts) && r.pts.length >= 2 && r.pts.every(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])))
-      .map(r => ({ id: r.id, name: String(r.name || 'Untitled route').slice(0, 80), notes: String(r.notes || '').slice(0, 4000), pts: r.pts.map(p => [+p[0], +p[1]]), created: +r.created || Date.now(), updated: +r.updated || Date.now() }));
+      .map(r => ({ id: r.id, name: String(r.name || 'Untitled route').slice(0, 80), notes: String(r.notes || '').slice(0, 4000), pts: r.pts.map(p => [+p[0], +p[1]]), created: +r.created || Date.now(), updated: +r.updated || Date.now(), group: String(r.group || '').slice(0, 40), pinned: !!r.pinned }));
     const ids = new Set(ok.map(r => r.id));
     routes = routes.filter(r => !ids.has(r.id)).concat(ok); saveRoutes();
     if (data.launches && window.launches) window.launches.import(data.launches);
-    listRoutes(); drawRoutes(); $('ioMsg').textContent = 'Restored ' + ok.length + (ok.length === 1 ? ' route.' : ' routes.');
+    listRoutes(); drawRoutes(); window.dispatchEvent(new Event('kayak-data-changed')); $('ioMsg').textContent = 'Restored ' + ok.length + (ok.length === 1 ? ' route.' : ' routes.');
   } catch (err) { $('ioMsg').textContent = err instanceof SyntaxError ? "That file isn't valid JSON." : err.message; }
 };
 
@@ -250,18 +246,36 @@ $('locateBtn').onclick = () => {
 };
 
 // ---------- tabs ----------
+const VIEWS = { forecast: ['view-forecast', 'tabForecast'], map: ['view-map', 'tabMap'], saved: ['view-saved', 'tabSaved'] };
 function show(name) {
-  const isMap = name === 'map';
-  $('view-forecast').hidden = isMap; $('view-map').hidden = !isMap;
-  $('tabForecast').setAttribute('aria-current', isMap ? 'false' : 'page');
-  $('tabMap').setAttribute('aria-current', isMap ? 'page' : 'false');
-  if (location.hash !== (isMap ? '#map' : '#forecast')) history.replaceState(null, '', isMap ? '#map' : '#forecast');
-  if (isMap) { if (!map) init(); setTimeout(() => map.invalidateSize(), 0); }
+  if (!VIEWS[name]) name = 'forecast';
+  for (const [k, [view, tab]] of Object.entries(VIEWS)) { $(view).hidden = k !== name; $(tab).setAttribute('aria-current', k === name ? 'page' : 'false'); }
+  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+  if (name === 'map') { if (!map) init(); setTimeout(() => map.invalidateSize(), 0); }
   else window.scrollTo(0, 0);
+  if (name === 'saved' && window.saved) window.saved.render();
 }
 $('tabForecast').onclick = () => show('forecast');
 $('tabMap').onclick = () => show('map');
-window.addEventListener('hashchange', () => show(location.hash === '#map' ? 'map' : 'forecast'));
-show(location.hash === '#map' ? 'map' : 'forecast');
+$('tabSaved').onclick = () => show('saved');
+const fromHash = () => (location.hash || '#forecast').slice(1);
+window.addEventListener('hashchange', () => show(fromHash()));
+
+// ---------- for the Saved tab ----------
+window.kroutes = {
+  list: () => routes.map(r => ({ id: r.id, type: 'route', name: r.name, notes: r.notes || '', group: r.group || '', pinned: !!r.pinned, updated: r.updated || r.created || 0,
+    sub: kmTxt(lengthM(r.pts)) + ' · ≈ ' + timeTxt(lengthM(r.pts)), lat: r.pts[0][0], lon: r.pts[0][1] })),
+  update(id, patch) { const r = routes.find(x => x.id === id); if (!r) return; Object.assign(r, patch, { updated: Date.now() }); saveRoutes(); drawRoutes(); },
+  remove(id) { routes = routes.filter(x => x.id !== id); saveRoutes(); if (map && selectedId === id) select(null); else drawRoutes(); },
+  show(id) { show('map'); setTimeout(() => select(id, true), 0); },
+  forecast(id) { const r = routes.find(x => x.id === id); if (r) forecastAt(r.pts[0][0], r.pts[0][1], r.name); },
+  gpx(id) { const r = routes.find(x => x.id === id); if (r) download(fileName(r.name) + '.gpx', gpxOf(r), 'application/gpx+xml'); },
+  tools: openTools,
+};
+window.kmap = {
+  showSpot(id, lat, lon) { show('map'); setTimeout(() => { map.setView([lat, lon], Math.max(map.getZoom(), 15)); if (window.launches) window.launches.open(id); }, 0); },
+  forecastAt: (lat, lon, label, tide) => forecastAt(lat, lon, label, tide),
+};
+show(fromHash());
 backupState();
 }

@@ -9,6 +9,8 @@ const KEY = 'kayak-launches', WKEY = 'kayak-water';
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 const STATUS = [['candidate', 'To check'], ['checked', 'Checked'], ['paddled', 'Paddled'], ['no', 'Not for me']];
 const TIDE = [['any', 'Any tide'], ['mid', 'Mid tide or higher'], ['high', 'High tide only']];
+const MARKS = [['launch', 'Launch spot'], ['stop', 'Stop or landmark'], ['hazard', 'Hazard']];
+const markOf = s => (s.src === 'mine' ? (mine[s.id] && mine[s.id].mark) || s.mark || 'launch' : 'launch');
 const SRC = { osm: 'OpenStreetMap', tfnsw: 'Transport for NSW boat ramp (© TfNSW, CC BY 4.0)', mine: 'Your spot' };
 
 let mine = {}, water = {};
@@ -36,8 +38,10 @@ function draw() {
   if (!layer) return;
   layer.clearLayers();
   for (const s of Object.values(all())) {
-    const st = statusOf(s);
-    const style = st === 'no' ? { radius: 4, color: '#6b8794', weight: 1, fillColor: '#6b8794', fillOpacity: 0.7 }
+    const st = statusOf(s), mk = markOf(s);
+    const style = mk === 'hazard' ? { radius: 8, weight: 3, color: '#003A54', fillColor: '#FF8F8F', fillOpacity: 1 }
+      : mk === 'stop' ? { radius: 7, weight: 3, color: '#003A54', fillColor: '#A5DDFE', fillOpacity: 1 }
+      : st === 'no' ? { radius: 4, color: '#6b8794', weight: 1, fillColor: '#6b8794', fillOpacity: 0.7 }
       : { radius: s.paddle ? 9 : 8, weight: s.paddle ? 4 : 3, color: st === 'candidate' ? (s.paddle ? '#99EBAA' : s.src === 'tfnsw' ? '#A5DDFE' : '#C8DBE3') : '#003A54',
           fillColor: st === 'paddled' ? '#99EBAA' : st === 'checked' ? '#FED48C' : '#003A54', fillOpacity: 1, opacity: s.private ? 0.5 : 1 };
     L.circleMarker([s.lat, s.lon], { ...style, bubblingMouseEvents: false })
@@ -182,33 +186,34 @@ function openCard(id) {
   const s = all()[id]; if (!s) return;
   api.closeRoute();
   openId = id;
-  const rec = mine[id] || {}, card = api.card, st = statusOf(s);
+  const rec = mine[id] || {}, card = api.card, st = statusOf(s), mk = markOf(s), isL = mk === 'launch';
   card.dataset.owner = 'launch';
   card.innerHTML = '<button class="icon x" id="lsX" aria-label="Close">✕</button>'
     + (s.src === 'mine' ? '<input id="lsName" maxlength="80" value="' + esc(s.name) + '" aria-label="Spot name" style="font-size:18px;font-weight:700;margin:0 40px 6px 0;width:calc(100% - 40px)">' : '<h2>' + esc(s.name) + '</h2>')
-    + '<div class="stat">' + esc(SRC[s.src] + (s.kind && s.src !== 'mine' && s.kind !== 'Boat ramp' ? ' · ' + s.kind : '')) + '</div>'
+    + (s.src === 'mine' ? '<select id="lsMark" aria-label="Marker type" style="margin:2px 0 4px">' + MARKS.map(([k, v]) => '<option value="' + k + '"' + (k === mk ? ' selected' : '') + '>' + v + '</option>').join('') + '</select>' : '<div class="stat">' + esc(SRC[s.src] + (s.kind && s.kind !== 'Boat ramp' ? ' · ' + s.kind : '')) + '</div>')
     + (s.info && s.info.length ? '<div class="msg">' + s.info.map(esc).join('<br>') + '</div>' : '')
-    + '<div class="msg" id="lsWater">Checking the water around here…</div>'
+    + (isL ? '<div class="msg" id="lsWater">Checking the water around here…</div>'
     + '<div class="chips tight" id="lsStatus" role="group" aria-label="Your verdict" style="padding:12px 0 4px">' + STATUS.map(([k, v]) => '<button data-s="' + k + '" aria-pressed="' + (k === st) + '">' + v + '</button>').join('') + '</div>'
     + '<label class="field" style="margin-top:8px"><span>Tide needed to launch</span><select id="lsTide">' + TIDE.map(([k, v]) => '<option value="' + k + '"' + ((rec.tide || s.tide || 'any') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>'
-    + '<div class="msg" id="lsWin" style="margin:-4px 0 12px"></div>'
-    + '<label class="field"><span>Notes</span><textarea id="lsNotes" maxlength="4000" placeholder="Parking, the carry to the water, mud at low tide…" style="min-height:80px">' + esc(rec.notes || '') + '</textarea></label>'
+    + '<div class="msg" id="lsWin" style="margin:-4px 0 12px"></div>' : '<div style="height:10px"></div>')
+    + '<label class="field"><span>Notes</span><textarea id="lsNotes" maxlength="4000" placeholder="' + (mk === 'hazard' ? 'What it is, and when it matters (low tide, swell)…' : mk === 'stop' ? 'What is here: beach, toilets, café, shade…' : 'Parking, the carry to the water, mud at low tide…') + '" style="min-height:80px">' + esc(rec.notes || '') + '</textarea></label>'
     + '<div class="row"><button class="btn" id="lsFc">Forecast here</button><a class="btn alt" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;destination=' + (+s.lat).toFixed(6) + ',' + (+s.lon).toFixed(6) + '">Directions</a><button class="btn alt" id="lsRoute">Route from here</button>'
     + (s.src === 'mine' ? '<button class="btn alt" id="lsDel" style="color:var(--bad)">Delete</button>' : '') + '</div>';
   card.hidden = false; api.fabs.hidden = true;
   $('lsX').onclick = closeCard;
-  $('lsStatus').querySelectorAll('button').forEach(b => b.onclick = () => {
-    record(s).status = b.dataset.s; record(s).updated = Date.now(); save(); draw();
+  if ($('lsMark')) $('lsMark').onchange = e => { record(s).mark = e.target.value; record(s).updated = Date.now(); save(); draw(); openCard(id); };
+  if ($('lsStatus')) $('lsStatus').querySelectorAll('button').forEach(b => b.onclick = () => {
+    record(s).status = b.dataset.s; record(s).updated = Date.now(); if (b.dataset.s === 'paddled') record(s).paddledAt = Date.now(); save(); draw();
     $('lsStatus').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   });
-  $('lsTide').onchange = e => { record(s).tide = e.target.value; record(s).updated = Date.now(); save(); showWindows(s, e.target.value); };
+  if ($('lsTide')) $('lsTide').onchange = e => { record(s).tide = e.target.value; record(s).updated = Date.now(); save(); showWindows(s, e.target.value); };
   $('lsNotes').oninput = e => { record(s).notes = e.target.value; record(s).updated = Date.now(); save(); };
-  if ($('lsName')) $('lsName').onchange = e => { record(s).name = e.target.value.trim() || 'My launch spot'; save(); draw(); };
+  if ($('lsName')) $('lsName').onchange = e => { record(s).name = e.target.value.trim() || 'My spot'; save(); draw(); };
   $('lsFc').onclick = () => api.forecastAt(s.lat, s.lon, (mine[id] && mine[id].name) || s.name, (mine[id] && mine[id].tide) || s.tide || 'any');
-  showWindows(s, rec.tide || s.tide || 'any');
+  if (isL) showWindows(s, rec.tide || s.tide || 'any');
   $('lsRoute').onclick = () => { closeCard(); api.startDraw(L.latLng(s.lat, s.lon)); };
   if ($('lsDel')) $('lsDel').onclick = () => { if (confirm('Delete this spot and its notes?')) { delete mine[id]; save(); closeCard(); draw(); } };
-  checkWater(s).then(w => { if (openId === id && $('lsWater')) { $('lsWater').textContent = 'Water: ' + w.text + (s.src === 'tfnsw' ? '' : ' (from map data)'); $('lsWater').style.color = w.kind === 'sheltered' ? 'var(--good)' : w.kind === 'open' ? 'var(--fair)' : ''; } })
+  if (isL) checkWater(s).then(w => { if (openId === id && $('lsWater')) { $('lsWater').textContent = 'Water: ' + w.text + (s.src === 'tfnsw' ? '' : ' (from map data)'); $('lsWater').style.color = w.kind === 'sheltered' ? 'var(--good)' : w.kind === 'open' ? 'var(--fair)' : ''; } })
     .catch(() => { if (openId === id && $('lsWater')) $('lsWater').textContent = "Couldn't check the water type right now."; });
 }
 
@@ -223,7 +228,7 @@ function closeCard() {
 const newId = () => 'mine:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function add(ll) {
   const id = newId();
-  mine[id] = { id, src: 'mine', name: 'My launch spot', kind: '', info: [], lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), status: 'checked', tide: 'any', notes: '', updated: Date.now() };
+  mine[id] = { id, src: 'mine', name: 'My spot', mark: 'launch', kind: '', info: [], lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), status: 'checked', tide: 'any', notes: '', updated: Date.now() };
   save(); draw(); openCard(id);
   setTimeout(() => { const n = $('lsName'); if (n) { n.focus(); n.select(); } }, 50);
 }
@@ -231,9 +236,9 @@ function add(ll) {
 function fromTrack(name, start) {
   let best = null, d = 151;
   for (const s of Object.values(all())) { const x = L.latLng(s.lat, s.lon).distanceTo(start); if (x < d) { d = x; best = s; } }
-  if (best) { const r = record(best); r.status = 'paddled'; r.updated = Date.now(); save(); draw(); return best.name; }
+  if (best) { const r = record(best); r.status = 'paddled'; r.updated = r.paddledAt = Date.now(); save(); draw(); return best.name; }
   const id = newId();
-  mine[id] = { id, src: 'mine', name: 'Launch for ' + (name || 'a trip'), kind: '', info: [], lat: +start[0].toFixed(6), lon: +start[1].toFixed(6), status: 'paddled', tide: 'any', notes: '', updated: Date.now() };
+  mine[id] = { id, src: 'mine', name: 'Launch for ' + (name || 'a trip'), kind: '', info: [], lat: +start[0].toFixed(6), lon: +start[1].toFixed(6), status: 'paddled', mark: 'launch', tide: 'any', notes: '', updated: Date.now(), paddledAt: Date.now() };
   save(); draw(); return mine[id].name;
 }
 
@@ -253,6 +258,14 @@ window.launches = {
   },
   start() { fetchArea(); },
   add, fromTrack, closeCard,
+  // For the Saved tab: your own markers, and any other spot you've given a verdict, notes, a group or a pin.
+  saved: () => Object.values(mine).filter(r => r.src === 'mine' || r.pinned || r.group || (r.notes || '').trim() || (r.status && r.status !== 'candidate'))
+    .map(r => ({ id: r.id, type: 'spot', src: r.src, srcName: SRC[r.src] || '', mark: r.src === 'mine' ? r.mark || 'launch' : 'launch', name: r.name, notes: r.notes || '', group: r.group || '', pinned: !!r.pinned,
+      updated: r.updated || 0, status: r.status || 'candidate', statusName: (STATUS.find(x => x[0] === (r.status || 'candidate')) || [])[1], tide: r.tide || 'any', paddledAt: r.paddledAt || 0, lat: r.lat, lon: r.lon, water: water[r.id] || null })),
+  update(id, patch) { const r = mine[id]; if (!r) return; Object.assign(r, patch, { updated: Date.now() }); if (patch.status === 'paddled') r.paddledAt = Date.now(); save(); draw(); },
+  remove(id) { if (openId === id) closeCard(); delete mine[id]; save(); draw(); },
+  open: id => openCard(id),
+  STATUS, MARKS,
   changedSince: at => Object.values(mine).filter(r => (r.updated || 0) > at).length,
   // The tide a spot needs, for a forecast opened from it or from a route that starts there.
   needAt(lat, lon) {
