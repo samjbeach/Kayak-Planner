@@ -1,6 +1,6 @@
 // Keeps the app itself available offline. Forecasts are not cached here:
 // the app saves the last one it fetched and shows it when there is no signal.
-const CACHE = 'kayak-v3';
+const CACHE = 'kayak-v4';
 const SHELL = ['./', 'index.html', 'app.js', 'map.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png'];
 

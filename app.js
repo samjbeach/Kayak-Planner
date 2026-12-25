@@ -234,7 +234,7 @@ function chartInto(svg, idx, multi, hourLabels) {
 function drawChart() { if (M && M.days[S.day]) chartInto($('chart'), M.days[S.day].idx, false, true); }
 
 // ---------- overview: 1 to 5 days at a glance ----------
-const spanDays = () => M.days.slice(0, Math.max(1, Math.min(5, Math.round(S.span) || 3, M.days.length)));
+const spanDays = () => M.days.slice(0, Math.max(1, Math.min(7, Math.round(S.span) || 3, M.days.length)));
 function renderOverview() {
   const days = spanDays(), span = days.length, idx = days.flatMap(d => d.idx), D = M.D, from = Math.max(0, M.now);
   $('seg').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.n === span)); b.disabled = +b.dataset.n > M.days.length; });
